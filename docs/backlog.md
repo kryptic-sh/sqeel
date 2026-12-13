@@ -22,6 +22,14 @@ whose inputs changed, judged from the PR's changed files. Not started.
 
 ## CI
 
+- **Parked: the shared-actions migration, on branch `wip-shared-actions`.**
+  (2026-12-13.) Release jobs moved onto `kryptic-sh/actions@v0.3.0`
+  (`alpine-apk`, `crates-publish`, `github-release`, a `preflight` job, a
+  `rehearse-release` with an `.apk` dry run, `environment: release`). Review
+  round one found the `crates-publish` unbumped-crate failure (entry below); the
+  sqeel-side fixes are in the branch, and it waits for the action fix in
+  `kryptic-sh/actions` (its backlog) before re-pinning, a second review and the
+  full gate. Not on `main`; the old release jobs are still what runs.
 - **Add a cargo-audit job to CI.** (2026-11-28.) The owner wants every
   kryptic-sh repo we own to run both cargo-deny and cargo-audit in CI. This one
   runs cargo-deny (`.github/workflows/ci.yml`) but has no cargo-audit job. lyr's
