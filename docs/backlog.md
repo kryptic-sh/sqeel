@@ -22,14 +22,38 @@ whose inputs changed, judged from the PR's changed files. Not started.
 
 ## CI
 
-- **Parked: the shared-actions migration, on branch `wip-shared-actions`.**
-  (2026-12-13.) Release jobs moved onto `kryptic-sh/actions@v0.3.0`
-  (`alpine-apk`, `crates-publish`, `github-release`, a `preflight` job, a
-  `rehearse-release` with an `.apk` dry run, `environment: release`). Review
-  round one found the `crates-publish` unbumped-crate failure (entry below); the
-  sqeel-side fixes are in the branch, and it waits for the action fix in
-  `kryptic-sh/actions` (its backlog) before re-pinning, a second review and the
-  full gate. Not on `main`; the old release jobs are still what runs.
+- **Unverified until the next tag: the release jobs now run on the shared
+  actions.** The Alpine job (`alpine`), the crates.io publish (`publish-crates`)
+  and the release notes (`github-release`) call `kryptic-sh/actions`;
+  `rehearse-release` runs the `github-release`, `crates-publish` and
+  `alpine-apk` dry runs on every push to `main`, and `preflight` checks the tag
+  against the workspace version before `build`. Only a tag run proves them, and
+  tags cannot be moved. The next release is the proof, checked by hand (the
+  `.apk` is on the release, the notes are the changelog section, the four crates
+  are on crates.io) until a `release-verify` action exists. Checked locally: the
+  generated APKBUILD installs the same paths as the deleted
+  `pkg/alpine/APKBUILD.in`, and `crates-publish`'s dry run lists the same four
+  crates in the old loop's order. The `crates-publish` problem of v0.3.0 (cargo
+  packs the commit sha and `Cargo.lock` into every `.crate`, so a published
+  version never matched its checksum) is fixed in v0.4.0, which the workflow now
+  pins: a crate whose contents are unchanged is skipped with a notice, and a
+  changed-but-unbumped crate fails, in a real run and in a dry run on a release
+  candidate; between cuts, when every crate is published, a dry run only warns.
+  **Owner's decision, not yet done:** sqeel-config, sqeel-core and sqeel-tui
+  move to `version.workspace = true`, in the next release cut's bump commit and
+  not before. A version-only change between cuts makes `rehearse-release` fail
+  on `main`: the libraries become unpublished 0.7.1 (a release candidate), and
+  the published `sqeel` 0.7.1 then differs from its upload, since its
+  `Cargo.toml` requirements on them changed. In the cut the bump makes all four
+  crates unpublished versions, so it must publish all four (internal
+  requirements move to the new minor with it), and lands green.
+- **Move the rest of the release jobs onto shared actions.** `aur-bin`,
+  `brew-tap` and `scoop-bucket` still carry their own steps because their
+  actions do not exist yet; migrate each when it is tagged in
+  `kryptic-sh/actions`. The `deny` job still runs
+  `EmbarkStudios/cargo-deny-action@v2` rather than the shared `cargo-deny`
+  action, which pins cargo-deny 0.22.3: switch once `deny.toml` is checked
+  against that version.
 - **Add a cargo-audit job to CI.** (2026-11-28.) The owner wants every
   kryptic-sh repo we own to run both cargo-deny and cargo-audit in CI. This one
   runs cargo-deny (`.github/workflows/ci.yml`) but has no cargo-audit job. lyr's

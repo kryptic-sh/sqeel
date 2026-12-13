@@ -17,9 +17,26 @@ patch bumps.
   (`hjkl-bonsai` links it, and only one copy can be in the binary) and the SQL
   grammar `tree-sitter-sequel` 0.3.2 → 0.3.11, the first release whose `cc`
   build dependency can resolve beside `hjkl-bonsai`'s.
+- The GitHub release notes are the changelog's section for the tag, replacing
+  GitHub's generated notes, and every crate is published through the shared
+  `crates-publish` action. The release jobs now wait for every check job (`fmt`,
+  `clippy`, `test` and `deny`), and the AUR, Homebrew, Scoop and Alpine jobs run
+  only after the crates.io publish and the release notes succeed. A publish that
+  fails now leaves the GitHub release without notes until it is fixed, since
+  GitHub's generated notes are gone.
 
 ### Fixed
 
+- The Alpine `.apk` is built by the shared `alpine-apk` action in a pinned
+  Alpine image, where it ran abuild on an unpinned `alpine:latest` whose abuild
+  3.18 moved its signing keys and packages. It installs the same files as before
+  (`/usr/bin/sqeel`, the licence, the README, the bash, zsh and fish completions
+  and the man page). A prerelease tag (`v1.2.3-rc1`) does not build an `.apk`,
+  as an Alpine package version cannot hold a hyphen.
+- A `workflow_dispatch` run from a branch no longer uploads release assets or
+  publishes anything; the release jobs run only on a `v*` ref. A tag that does
+  not match the workspace version, or has no changelog section, now fails before
+  anything is public.
 - Security: `pulldown-cmark` 0.13.5 → 0.13.6 for RUSTSEC-2026-0433 (quadratic
   parsing of nested image wikilinks under `ENABLE_WIKILINKS`). sqeel renders LSP
   hover markdown with it.

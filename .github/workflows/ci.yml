@@ -16,6 +16,11 @@ env:
   # once setup-zig migrates to node24 (or June 2026, when GH flips
   # the default).
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+  # The Alpine package's metadata, for the alpine job and its rehearsal. A
+  # plain single-line scalar: a folded one would end in a newline.
+  APK_DESCRIPTION: Modal SQL workbench for the terminal
+  APK_URL: https://sqeel.kryptic.sh/
+  APK_LICENSE: MIT
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -75,14 +80,52 @@ jobs:
           command: check
           arguments: --all-features
 
+  # A bad tag must fail before anything is public, and the upload steps in
+  # `build` make the release public. On a v* ref this checks the tag against
+  # Cargo.toml and that the changelog has the tag's section; elsewhere it
+  # succeeds without doing anything, so `build` still runs on main.
+  preflight:
+    name: Check the tag
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check the tag matches Cargo.toml
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          # The workspace version, which `sqeel` inherits: the root manifest
+          # has no [package], so its first `version` line is [workspace.package]'s.
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::tag $TAG does not match workspace.package version v$version"
+            exit 1
+          fi
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: kryptic-sh/actions/github-release@v0.4.0
+        with:
+          dry-run: "true"
+
   build:
     name: Build ${{ matrix.target }}
-    needs: [test]
+    # Every check job gates it, because the upload steps below create the
+    # release: one red check skips the build and everything after it. So
+    # does the preflight, which runs the tag and changelog checks first.
+    needs: [fmt, clippy, test, deny, preflight]
     # Dry-run gate (#59): build the cross-platform binary matrix on every
     # main push so packaging bugs surface before a tag is cut. PRs are
-    # excluded to keep branch CI lean. The publish consumers (aur-bin /
-    # alpine / brew-tap / publish-crates) keep their own tag-gates and only
-    # upload to registries/releases on v* tags.
+    # excluded to keep branch CI lean. The inner upload steps below stay
+    # tag-gated (a dispatch from a branch uploads nothing), and the publish
+    # consumers (aur-bin / alpine / brew-tap / scoop-bucket / publish-crates)
+    # run on v* refs only.
     if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.os }}
     permissions:
@@ -136,16 +179,6 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-
-      - name: Verify tag matches Cargo.toml version
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
-        run: |
-          CARGO_VER=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          if [ "v$CARGO_VER" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::tag $GITHUB_REF_NAME does not match workspace.package version v$CARGO_VER"
-            exit 1
-          fi
 
       - name: Install Rust stable
         uses: actions-rust-lang/setup-rust-toolchain@v2
@@ -230,16 +263,13 @@ jobs:
           "$hash  $ARCHIVE" | Out-File -Encoding ASCII "$ARCHIVE.sha256"
 
       - name: Upload archives + sha256
-        if: >-
-          github.event_name == 'workflow_dispatch' ||
-          (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v3
         with:
           files: |
             sqeel-*.${{ matrix.archive }}
             sqeel-*.${{ matrix.archive }}.sha256
           fail_on_unmatched_files: true
-          generate_release_notes: ${{ matrix.target == 'x86_64-unknown-linux-gnu' }}
           prerelease: ${{ contains(github.ref_name, '-') }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -256,10 +286,9 @@ jobs:
   #                  on the AUR account that owns the `sqeel-bin` package.
   aur-bin:
     name: Publish sqeel-bin to AUR
-    needs: [build]
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+    needs: [build, github-release]
+    if: startsWith(github.ref, 'refs/tags/v')
+    environment: release
     runs-on: ubuntu-latest
     container: archlinux:latest
     steps:
@@ -368,124 +397,29 @@ jobs:
           git commit -m "sqeel-bin ${{ steps.tag.outputs.version }}-1"
           git push origin master
 
-  # Alpine .apk for `sqeel`. Pulls the just-uploaded musl tarball off the
-  # release, renders pkg/alpine/APKBUILD.in with version + sha512, builds
-  # an unsigned package via abuild inside an alpine:latest container, and
-  # uploads the .apk back to the same release. Lives here so it runs in
-  # the same `needs: [build]` cascade as aur-bin.
+  # Alpine .apk for `sqeel`, built by the shared alpine-apk action from the
+  # release's musl tarball and uploaded to the same release. The build
+  # matrix has already created the release; it waits for github-release so
+  # it runs only after the crates.io publish and the release notes have
+  # succeeded. A package version cannot hold a hyphen, so prerelease tags
+  # skip it.
   alpine:
     name: Build .apk for Alpine (x86_64)
-    needs: [build]
+    needs: [build, github-release]
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+      startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
     runs-on: ubuntu-latest
-    container: alpine:latest
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:
-      - name: Install build deps
-        run: |
-          set -euo pipefail
-          # alpine-sdk pulls in abuild + fakeroot + build-base. curl/bash
-          # for the asset fetch + workflow scripting. coreutils for a
-          # GNU-flavored sha512sum that accepts the same `awk '{print $1}'`
-          # split we use elsewhere in this file.
-          apk add --no-cache alpine-sdk bash curl coreutils
-
-      - uses: actions/checkout@v7
-
-      - name: Resolve version
-        id: tag
-        shell: bash
-        run: |
-          set -euo pipefail
-          TAG="${GITHUB_REF_NAME}"
-          VERSION="${TAG#v}"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "release tag: $TAG (pkgver=$VERSION)"
-
-      - name: Fetch musl tarball + compute sha512
-        id: sha
-        shell: bash
-        run: |
-          set -euo pipefail
-          V="${{ steps.tag.outputs.version }}"
-          BASE="https://github.com/kryptic-sh/sqeel/releases/download/v${V}"
-          # Sidecars on the release are sha256; abuild wants sha512, so
-          # re-hash the tarball locally rather than depending on a second
-          # sidecar format.
-          TARBALL="sqeel-v${V}-x86_64-unknown-linux-musl.tar.gz"
-          curl -fsSL "$BASE/$TARBALL" -o "$TARBALL"
-          SHA512=$(sha512sum "$TARBALL" | awk '{print $1}')
-          echo "sha512=$SHA512" >> "$GITHUB_OUTPUT"
-          echo "tarball=$TARBALL" >> "$GITHUB_OUTPUT"
-
-      - name: Render APKBUILD
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p out
-          sed \
-            -e "s|{VERSION}|${{ steps.tag.outputs.version }}|g" \
-            -e "s|{SHA512_X86_64}|${{ steps.sha.outputs.sha512 }}|g" \
-            pkg/alpine/APKBUILD.in > out/APKBUILD
-          # abuild reads the source from $SRCDEST when present; drop the
-          # already-downloaded tarball there so we don't refetch.
-          mkdir -p out/src
-          cp "${{ steps.sha.outputs.tarball }}" out/src/
-          echo "--- rendered APKBUILD ---"
-          cat out/APKBUILD
-
-      - name: Build .apk
-        shell: bash
-        run: |
-          set -euo pipefail
-          # abuild refuses to run as root. Provision a build user with
-          # sudo rights so it can install build-time deps if any get
-          # added later.
-          adduser -D builder
-          addgroup builder abuild
-          # /var/cache/distfiles is abuild's default SRCDEST; let the
-          # builder user write there.
-          mkdir -p /var/cache/distfiles
-          chown builder:abuild /var/cache/distfiles
-          chmod 775 /var/cache/distfiles
-          chown -R builder:builder out
-          # Generate a throwaway signing key. The .apk is published
-          # unsigned-from-the-user's-POV (they `apk add --allow-untrusted`
-          # the file), but abuild still wants a key to sign the index it
-          # writes alongside.
-          su builder -c 'abuild-keygen -a -n'
-          # abuild's final step writes a signed APKINDEX; the signing
-          # check rejects packages whose pubkey isn't in /etc/apk/keys.
-          # Install the throwaway pubkey there so the index step passes.
-          cp /home/builder/.abuild/*.rsa.pub /etc/apk/keys/
-          # -F: force build even though we're not in an aports tree.
-          # -r: install missing build deps automatically.
-          su builder -c 'cd out && SRCDEST=/var/cache/distfiles cp src/*.tar.gz /var/cache/distfiles/ && abuild -F -r'
-          # Default PKGDEST is ~builder/packages/<pkgrepo>/<arch>/
-          APK=$(find /home/builder/packages -name 'sqeel-*.apk' | head -1)
-          if [ -z "$APK" ]; then
-            echo "::error::no .apk produced"
-            find /home/builder/packages -type f
-            exit 1
-          fi
-          cp "$APK" .
-          APK_NAME=$(basename "$APK")
-          sha256sum "$APK_NAME" > "$APK_NAME.sha256"
-          echo "built: $APK_NAME"
-
-      - name: Upload .apk + sha256
-        uses: softprops/action-gh-release@v3
+      - uses: kryptic-sh/actions/alpine-apk@v0.4.0
         with:
-          files: |
-            sqeel-*.apk
-            sqeel-*.apk.sha256
-          fail_on_unmatched_files: true
-          prerelease: ${{ contains(github.ref_name, '-') }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          description: ${{ env.APK_DESCRIPTION }}
+          url: ${{ env.APK_URL }}
+          license: ${{ env.APK_LICENSE }}
+          completions: "true"
+          man: "true"
 
   # Homebrew tap auto-publish for `sqeel`. Pulls the just-uploaded macOS
   # tarball checksums off the release, renders pkg/homebrew/sqeel.rb.in,
@@ -500,10 +434,9 @@ jobs:
   #                   already granted to this repo.
   brew-tap:
     name: Publish sqeel formula to homebrew-tap
-    needs: [build]
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+    needs: [build, github-release]
+    if: startsWith(github.ref, 'refs/tags/v')
+    environment: release
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -595,10 +528,9 @@ jobs:
   #                   must be in its selected repositories.
   scoop-bucket:
     name: Publish sqeel manifest to scoop-bucket
-    needs: [build]
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+    needs: [build, github-release]
+    if: startsWith(github.ref, 'refs/tags/v')
+    environment: release
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -672,73 +604,149 @@ jobs:
           git commit -m "sqeel ${{ steps.tag.outputs.version }}"
           git push origin HEAD:main
 
+  # Release jobs run on a v* ref only. A workflow_dispatch from a v* tag runs
+  # them too, which is a re-run of a release; from a branch they are skipped.
+  # Re-running only the failed jobs of the tag's run is safer than a fresh
+  # dispatch, which rebuilds the archives and replaces the assets.
+  # publish-crates lists every check job in its own needs; the other release
+  # jobs are gated on the checks through `build`. The jobs that read a
+  # publish secret (this one, aur-bin, brew-tap and scoop-bucket) run in the
+  # `release` environment; alpine and github-release use only the job token.
   publish-crates:
     name: Publish to crates.io
-    needs: [build]
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+    needs: [fmt, clippy, test, deny, build]
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment: release
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install Rust stable
         uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
+          toolchain: stable
           cache: false
+          # Empty, so the toolchain action does not add its own `-D warnings`
+          # to RUSTFLAGS. The workflow-level `RUSTFLAGS` still applies, so
+          # warnings still fail the publish build, as they do in the check jobs.
+          build-warnings: ''
+      # crates-publish needs cargo 1.90 or later.
+      - run: rustup update --no-self-update stable
 
-      - name: Cache cargo build
-        uses: Swatinem/rust-cache@v2
-
-      - name: Publish crates to crates.io (idempotent)
-        shell: bash
+      - uses: kryptic-sh/actions/crates-publish@v0.4.0
+        with:
+          token: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+      # The action returns once the sparse index lists the version; this reads
+      # the registry API itself, so a skipped or partial publish fails the run.
+      - name: Confirm the version is on crates.io
         env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        shell: bash
         run: |
-          set -euo pipefail
-          # All four packages publish from this monorepo (the sqeel-config /
-          # sqeel-core / sqeel-tui crates were absorbed from their own repos
-          # in 432b055; those repos are gone). Publish in dependency order so
-          # each crate's version req on the previous one resolves.
-          for crate in sqeel-config sqeel-core sqeel-tui sqeel; do
-            VERSION=$(cargo metadata --no-deps --format-version 1 | \
-              python3 -c "import json,sys; print([p['version'] for p in json.load(sys.stdin)['packages'] if p['name']=='$crate'][0])")
-            URL="https://crates.io/api/v1/crates/${crate}/${VERSION}"
-            if curl -fsS -A "sqeel-release-ci" -o /dev/null "$URL"; then
-              echo "::notice::${crate}@${VERSION} already on crates.io, skipping"
-              continue
+          version="${TAG#v}"
+          url="https://crates.io/api/v1/crates/sqeel/$version"
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            if curl -fsS -A 'kryptic-sh-sqeel-ci (https://github.com/kryptic-sh/sqeel)' "$url" | jq -e --arg v "$version" '.version.num == $v and (.version.yanked | not)'; then
+              echo "sqeel $version is on crates.io"
+              exit 0
             fi
-            echo "::group::publish $crate@$VERSION"
-            # Publish with hjkl-style 429 retries: parse crates.io's
-            # "try again after" timestamp (11-min fallback), 3 attempts;
-            # non-rate-limit failures fail fast.
-            attempt=0
-            published=0
-            while [ $attempt -lt 3 ]; do
-              if cargo publish -p "$crate" --locked 2>&1 | tee /tmp/publish.log; then
-                published=1
-                break
-              fi
-              if grep -qiE "429|Too Many Requests" /tmp/publish.log; then
-                wait_until=$(grep -oE 'try again after [^.]+' /tmp/publish.log | sed 's/try again after //' || true)
-                if [ -n "$wait_until" ]; then
-                  wait_secs=$(( $(date -d "$wait_until" +%s) - $(date +%s) + 30 ))
-                  [ "$wait_secs" -lt 30 ] && wait_secs=30
-                  echo "::warning::rate limited, sleeping ${wait_secs}s until $wait_until"
-                else
-                  wait_secs=660
-                  echo "::warning::rate limited, sleeping ${wait_secs}s (11 min fallback)"
-                fi
-                sleep "$wait_secs"
-                attempt=$(( attempt + 1 ))
-              else
-                echo "::error::publish failed (non-rate-limit error)"
-                exit 1
-              fi
-            done
-            echo "::endgroup::"
-            if [ "$published" -ne 1 ]; then
-              echo "::error::publish failed after 3 rate-limit retries"
-              exit 1
-            fi
+            echo "attempt $attempt: sqeel $version not visible yet"
+            sleep 15
           done
+          echo "::error::sqeel $version did not appear on crates.io"
+          exit 1
+
+  # Last, once every crate is on crates.io: the build matrix has already
+  # attached the archives and checksums, so this sets the release notes to
+  # the changelog's section for the tag. The AUR, Homebrew, Scoop and Alpine
+  # jobs wait for it.
+  github-release:
+    name: GitHub release
+    needs: [publish-crates]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: kryptic-sh/actions/github-release@v0.4.0
+
+  # Rehearses the release on every push to main. The changelog must hold the
+  # section for the current version. crates-publish packages every crate,
+  # runs `cargo publish --dry-run` on those not yet on crates.io, and
+  # compares each published version with its upload by content: a crate
+  # changed without a version bump only warns while every crate is
+  # published, and fails once some crate is not (a release candidate). The
+  # alpine-apk dry run builds the .apk from a stand-in tarball. No token; a
+  # dry run only reads crates.io.
+  rehearse-release:
+    name: Rehearse the release
+    if: github.ref == 'refs/heads/main'
+    needs: [fmt, clippy, test, deny]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          toolchain: stable
+          cache: false
+          # Same setting as publish-crates, so the rehearsal builds with the
+          # same flags: the toolchain action adds no `-D warnings` of its own
+          # and the workflow-level `RUSTFLAGS` applies.
+          build-warnings: ''
+      # crates-publish needs cargo 1.90 or later.
+      - run: rustup update --no-self-update stable
+      - id: version
+        shell: bash
+        run: |
+          crate=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name=="sqeel") | .version')
+          echo "tag=v$crate" >> "$GITHUB_OUTPUT"
+          echo "version=$crate" >> "$GITHUB_OUTPUT"
+      - uses: kryptic-sh/actions/github-release@v0.4.0
+        with:
+          tag: ${{ steps.version.outputs.tag }}
+          dry-run: "true"
+      - uses: kryptic-sh/actions/crates-publish@v0.4.0
+        with:
+          dry-run: "true"
+      # A stand-in for the release's musl tarball: alpine-apk only installs
+      # the files, so a shell script serves as the binary. The packaging
+      # runs it for the completions and the man page, so it answers both.
+      # A package version cannot hold a hyphen, so the real job skips
+      # prerelease tags and so does its rehearsal.
+      - name: Build a stand-in tarball
+        if: ${{ !contains(steps.version.outputs.version, '-') }}
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        shell: bash
+        run: |
+          mkdir stub
+          printf '#!/bin/sh\necho stub\n' > stub/sqeel
+          chmod 755 stub/sqeel
+          cp README.md LICENSE stub/
+          tar -czf "sqeel-$TAG-x86_64-unknown-linux-musl.tar.gz" -C stub .
+      - if: ${{ !contains(steps.version.outputs.version, '-') }}
+        uses: kryptic-sh/actions/alpine-apk@v0.4.0
+        with:
+          dry-run: "true"
+          tarball: sqeel-${{ steps.version.outputs.tag }}-x86_64-unknown-linux-musl.tar.gz
+          tag: ${{ steps.version.outputs.tag }}
+          version: ${{ steps.version.outputs.version }}
+          description: ${{ env.APK_DESCRIPTION }}
+          url: ${{ env.APK_URL }}
+          license: ${{ env.APK_LICENSE }}
+          completions: "true"
+          man: "true"
