@@ -84,6 +84,14 @@ whose inputs changed, judged from the PR's changed files. Not started.
   question is which, or whether to keep chrono with an ignore until sqlx
   supports jiff.
 
+  `deny.toml` now ignores RUSTSEC-2026-0543, and the ignore must go when chrono
+  leaves the tree. Arrow (`arrow-array`, `arrow-arith`, `arrow-cast`) requires
+  chrono unconditionally and reaches the tree through duckdb, a default feature
+  of sqeel-core, while sqlx uses chrono only through sqeel's own `chrono`
+  feature. So replacing sqeel's own uses, including moving sqlx to its `time`
+  feature, still leaves chrono in the tree while duckdb is enabled, and the
+  ignore stays until then.
+
 - **`tree-sitter-sequel` and `hjkl-bonsai` have to agree on one `cc`.** Cargo
   resolves a single 1.x `cc` for every target in the graph. `tree-sitter-sequel`
   pins it as a build dependency (`~1.2.1` in 0.3.11, `~1.0.90` before 0.3.7),

@@ -19,6 +19,11 @@ ignore = [
     # `>=0.30.1, <0.38.0`, so no release can resolve to it. Drop this once
     # sqlx accepts libsqlite3-sys 0.39.
     { id = "RUSTSEC-2026-0459", reason = "no sqlx release accepts the fixed libsqlite3-sys 0.39" },
+    # chrono is unmaintained (RUSTSEC-2026-0543, no vulnerability). arrow
+    # requires it unconditionally and reaches the tree through duckdb, so it
+    # cannot leave the tree while duckdb is enabled. See the backlog entry
+    # "Replace chrono with jiff". Drop this once chrono is gone.
+    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained, not vulnerable; arrow, which duckdb depends on, requires it" },
 ]
 
 [licenses]

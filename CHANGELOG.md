@@ -8,6 +8,22 @@ patch bumps.
 
 ## [Unreleased]
 
+### Security
+
+- Updated `serde_json` 1.0.154 → 1.0.157, clearing RUSTSEC-2026-0649
+  (deserializing `RawValue` from a `Map` skipped JSON validation),
+  RUSTSEC-2026-0650 (parsing a `Value` from untrusted input could overflow the
+  stack) and RUSTSEC-2026-0659 (a `bool` map key could produce an invalid
+  (non-UTF-8) error string, which is undefined behaviour), and `url` 2.5.8 →
+  2.5.9, clearing RUSTSEC-2026-0592 (stack overflow in `Url::origin()` on nested
+  `blob:` URLs). The lockfile also moves `form_urlencoded` 1.2.2 → 1.2.3, which
+  `url` 2.5.9 requires. `serde`, `serde_core` and `serde_derive` 1.0.229 →
+  1.0.230 and `pin-project-lite` 0.2.17 → 0.2.19 replace yanked versions.
+  RUSTSEC-2026-0543 (chrono is unmaintained, no vulnerability) is ignored in
+  `deny.toml` because arrow, which duckdb (a default feature) depends on,
+  requires chrono unconditionally, so it cannot leave the dependency tree while
+  duckdb is enabled.
+
 ### Changed
 
 - Updated the complete `hjkl-*` dependency stack from 0.41.0 to 0.43.4, still
