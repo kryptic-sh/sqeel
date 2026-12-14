@@ -3,16 +3,6 @@
 Open work items, findings and deferred decisions. Finished items are deleted
 (see `git log` for the record).
 
-## Work 2026-09-21: Scoop publishing, not yet run
-
-The `scoop-bucket` CI job and `pkg/scoop/sqeel.json.in` were added after 0.7.0,
-so the first tag after that is the first run. Checked by hand: the template
-rendered with v0.7.0's real Windows zip sidecar parses, its hash matches the
-zip, `sqeel.exe` sits at the zip's root and runs, and the `autoupdate` URL
-resolves to the same zip. The org secret `SCOOP_SSH_KEY` is granted to this
-repo: `gh api repos/kryptic-sh/sqeel/actions/organization-secrets` lists it
-(checked 2026-09-21), as it does for krypt, whose scoop job publishes.
-
 ## Work 2026-09-21: tests that race under plain `cargo test`
 
 CI runs `cargo nextest run` (one process per test), where these pass. Under

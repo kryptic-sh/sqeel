@@ -16,11 +16,14 @@ env:
   # once setup-zig migrates to node24 (or June 2026, when GH flips
   # the default).
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
-  # The Alpine package's metadata, for the alpine job and its rehearsal. A
-  # plain single-line scalar: a folded one would end in a newline.
+  # The packages' metadata, for the Alpine, AUR, Homebrew and Scoop jobs and
+  # their rehearsals. Single-line scalars (a folded one would end in a
+  # newline), quoted where a ": " needs it.
   APK_DESCRIPTION: Modal SQL workbench for the terminal
   APK_URL: https://sqeel.kryptic.sh/
   APK_LICENSE: MIT
+  # The AUR package's description, longer than the Alpine one.
+  AUR_DESCRIPTION: 'Vim-modal SQL client: TUI front-end for sqlx-backed connections with LSP-aware editing. (binary release)'
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -110,7 +113,7 @@ jobs:
             exit 1
           fi
       - if: startsWith(github.ref, 'refs/tags/v')
-        uses: kryptic-sh/actions/github-release@v0.4.0
+        uses: kryptic-sh/actions/github-release@v0.6.0
         with:
           dry-run: "true"
 
@@ -274,129 +277,6 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # AUR auto-publish for `sqeel-bin`. Pulls the just-uploaded tarball
-  # checksums off the release, renders pkg/aur/PKGBUILD-bin.in,
-  # generates .SRCINFO, and pushes to the AUR repo over SSH. Lives here
-  # (not a separate workflow) because GITHUB_TOKEN-created releases don't
-  # fire downstream `on: release` triggers; running as a
-  # `needs: [build]` job sidesteps the cascade entirely.
-  #
-  # Required org/repo secret:
-  #   AUR_SSH_KEY  — ed25519 private key whose public half is registered
-  #                  on the AUR account that owns the `sqeel-bin` package.
-  aur-bin:
-    name: Publish sqeel-bin to AUR
-    needs: [build, github-release]
-    if: startsWith(github.ref, 'refs/tags/v')
-    environment: release
-    runs-on: ubuntu-latest
-    container: archlinux:latest
-    steps:
-      - name: Install build deps
-        run: |
-          set -euo pipefail
-          # base-devel pulls in makepkg + fakeroot. openssh + git for
-          # the AUR push. curl fetches the sha256 sidecars off the
-          # release without needing the GitHub CLI.
-          pacman -Sy --noconfirm --needed base-devel git openssh curl
-
-      - uses: actions/checkout@v7
-
-      - name: Resolve version
-        id: tag
-        run: |
-          set -euo pipefail
-          TAG="${GITHUB_REF_NAME}"
-          VERSION="${TAG#v}"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "release tag: $TAG (pkgver=$VERSION)"
-
-      - name: Fetch tarball sha256 sidecars
-        id: sha
-        run: |
-          set -euo pipefail
-          V="${{ steps.tag.outputs.version }}"
-          BASE="https://github.com/kryptic-sh/sqeel/releases/download/v${V}"
-          # The build matrix uploaded both arches before this job ran
-          # (we `needs: [build]`), so the sidecars are guaranteed to exist.
-          for arch in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
-            curl -fsSL "$BASE/sqeel-v${V}-${arch}.tar.gz.sha256" -o "sha.${arch}"
-          done
-          # sidecar format: `<hash>  <filename>` — keep first column.
-          echo "x86_64=$(awk '{print $1}' sha.x86_64-unknown-linux-gnu)" >> "$GITHUB_OUTPUT"
-          echo "aarch64=$(awk '{print $1}' sha.aarch64-unknown-linux-gnu)" >> "$GITHUB_OUTPUT"
-
-      - name: Render PKGBUILD
-        run: |
-          set -euo pipefail
-          mkdir -p out
-          sed \
-            -e "s/{VERSION}/${{ steps.tag.outputs.version }}/g" \
-            -e "s/{SHA256_X86_64}/${{ steps.sha.outputs.x86_64 }}/g" \
-            -e "s/{SHA256_AARCH64}/${{ steps.sha.outputs.aarch64 }}/g" \
-            pkg/aur/PKGBUILD-bin.in > out/PKGBUILD
-          echo "--- rendered PKGBUILD ---"
-          cat out/PKGBUILD
-
-      - name: Generate .SRCINFO
-        run: |
-          set -euo pipefail
-          # makepkg refuses to run as root. The archlinux:latest image's
-          # `nobody` user has an expired password (`su: User account has
-          # expired`), so we provision a fresh build user instead.
-          useradd -m builder
-          chown -R builder:builder out
-          # `su` parses options BEFORE the username; anything after gets
-          # passed to the shell. Put `-s` first so it's interpreted as
-          # the shell flag, not stdin-mode for bash.
-          su -s /bin/bash builder -c 'cd out && makepkg --printsrcinfo > .SRCINFO'
-          echo "--- .SRCINFO ---"
-          cat out/.SRCINFO
-
-      - name: Configure SSH for AUR
-        env:
-          AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
-        run: |
-          set -euo pipefail
-          install -dm700 ~/.ssh
-          printf '%s\n' "$AUR_SSH_KEY" > ~/.ssh/aur
-          chmod 600 ~/.ssh/aur
-          # Pinned host keys. Source: ssh-keyscan aur.archlinux.org.
-          cat > ~/.ssh/known_hosts <<'KNOWN_HOSTS_EOF'
-          aur.archlinux.org ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBLMiLrP8pVi5BFX2i3vepSUnpedeiewE5XptnUnau+ZoeUOPkpoCgZZuYfpaIQfhhJJI5qgnjJmr4hyJbe/zxow=
-          aur.archlinux.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuBKrPzbawxA/k2g6NcyV5jmqwJ2s+zpgZGZ7tpLIcN
-          aur.archlinux.org ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQDKF9vAFWdgm9Bi8uc+tYRBmXASBb5cB5iZsB7LOWWFeBrLp3r14w0/9S2vozjgqY5sJLDPONWoTTaVTbhe3vwO8CBKZTEt1AcWxuXNlRnk9FliR1/eNB9uz/7y1R0+c1Md+P98AJJSJWKN12nqIDIhjl2S1vOUvm7FNY43fU2knIhEbHybhwWeg+0wxpKwcAd/JeL5i92Uv03MYftOToUijd1pqyVFdJvQFhqD4v3M157jxS5FTOBrccAEjT+zYmFyD8WvKUa9vUclRddNllmBJdy4NyLB8SvVZULUPrP3QOlmzemeKracTlVOUG1wsDbxknF1BwSCU7CmU6UFP90kpWIyz66bP0bl67QAvlIc52Yix7pKJPbw85+zykvnfl2mdROsaT8p8R9nwCdFsBc9IiD0NhPEHcyHRwB8fokXTajk2QnGhL+zP5KnkmXnyQYOCUYo3EKMXIlVOVbPDgRYYT/XqvBuzq5S9rrU70KoI/S5lDnFfx/+lPLdtcnnEPk=
-          KNOWN_HOSTS_EOF
-          chmod 600 ~/.ssh/known_hosts
-
-      - name: Push to AUR
-        # Options are passed inline rather than via `~/.ssh/config`, and
-        # the host keys are pinned where the key is written above. See
-        # the note in the run block for why the assignment cannot live
-        # in an `env:` block.
-        run: |
-          # Assigned HERE, not in an `env:` block: a `~` inside an env value is
-          # never expanded. git runs this via `sh -c`, tilde expansion does not
-          # apply to the result of a parameter expansion, and ssh does not expand
-          # `~` in a `-o` value either -- so the pin below would go unread and
-          # StrictHostKeyChecking=yes would fail with "No ED25519 host key is
-          # known". That is exactly how buffr's v0.14.7 AUR publish broke.
-          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/aur -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts"
-          set -euo pipefail
-          git config --global user.name  "sqeel-ci"
-          git config --global user.email "ci@kryptic.sh"
-          git clone ssh://aur@aur.archlinux.org/sqeel-bin.git aur-repo
-          cp out/PKGBUILD out/.SRCINFO aur-repo/
-          cp pkg/aur/LICENSE pkg/aur/.gitignore aur-repo/
-          cd aur-repo
-          git add PKGBUILD .SRCINFO LICENSE .gitignore
-          if git diff --cached --quiet; then
-            echo "no changes vs current AUR head; nothing to push"
-            exit 0
-          fi
-          git commit -m "sqeel-bin ${{ steps.tag.outputs.version }}-1"
-          git push origin master
-
   # Alpine .apk for `sqeel`, built by the shared alpine-apk action from the
   # release's musl tarball and uploaded to the same release. The build
   # matrix has already created the release; it waits for github-release so
@@ -413,7 +293,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: kryptic-sh/actions/alpine-apk@v0.4.0
+      - uses: kryptic-sh/actions/alpine-apk@v0.6.0
         with:
           description: ${{ env.APK_DESCRIPTION }}
           url: ${{ env.APK_URL }}
@@ -421,188 +301,81 @@ jobs:
           completions: "true"
           man: "true"
 
-  # Homebrew tap auto-publish for `sqeel`. Pulls the just-uploaded macOS
-  # tarball checksums off the release, renders pkg/homebrew/sqeel.rb.in,
-  # and pushes the formula to kryptic-sh/homebrew-tap over SSH. Mirrors
-  # the aur-bin job shape; same `needs: [build]` cascade so the macOS
-  # sidecars are guaranteed to exist by the time this runs.
+  # The AUR, Homebrew and Scoop jobs, by the shared aur-bin, brew-tap and
+  # scoop-bucket actions. They read the release's .sha256 files and push over
+  # SSH, so they run last, once the crates are on crates.io and the release
+  # notes are set. A prerelease tag skips all three: makepkg rejects a
+  # hyphenated pkgver, and the stable tap and bucket should not get one.
   #
-  # Required org/repo secret:
-  #   BREW_SSH_KEY  — ed25519 private key whose public half is registered
-  #                   as a deploy key (write access) on
-  #                   kryptic-sh/homebrew-tap. Org-level SELECTED-scope —
-  #                   already granted to this repo.
+  # Each job reads its key as `secrets.<NAME>` inside the `release`
+  # environment; the key is an org secret today and moves to a `release`
+  # environment secret (docs/backlog.md):
+  #   AUR_SSH_KEY   - key of the AUR account that owns `sqeel-bin`.
+  #   BREW_SSH_KEY  - deploy key (write) on kryptic-sh/homebrew-tap.
+  #   SCOOP_SSH_KEY - deploy key (write) on kryptic-sh/scoop-bucket.
+  aur-bin:
+    name: Publish AUR (sqeel-bin)
+    needs: [build, github-release]
+    if: >-
+      startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
+    environment: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      # For the LICENSE and .gitignore the AUR repository keeps.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: kryptic-sh/actions/aur-bin@v0.6.0
+        with:
+          ssh-key: ${{ secrets.AUR_SSH_KEY }}
+          description: ${{ env.AUR_DESCRIPTION }}
+          url: ${{ env.APK_URL }}
+          license: ${{ env.APK_LICENSE }}
+          depends: libxcb gcc-libs
+          completions: "true"
+          man: "true"
+          files: pkg/aur/LICENSE pkg/aur/.gitignore
+
   brew-tap:
-    name: Publish sqeel formula to homebrew-tap
+    name: Publish Homebrew formula
     needs: [build, github-release]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
     environment: release
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: kryptic-sh/actions/brew-tap@v0.6.0
+        with:
+          ssh-key: ${{ secrets.BREW_SSH_KEY }}
+          description: ${{ env.APK_DESCRIPTION }}
+          homepage: ${{ env.APK_URL }}
+          license: ${{ env.APK_LICENSE }}
+          completions: "true"
+          man: "true"
 
-      - name: Resolve version
-        id: tag
-        run: |
-          set -euo pipefail
-          TAG="${GITHUB_REF_NAME}"
-          VERSION="${TAG#v}"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "release tag: $TAG (formula version=$VERSION)"
-
-      - name: Fetch macOS sha256 sidecars
-        id: sha
-        run: |
-          set -euo pipefail
-          V="${{ steps.tag.outputs.version }}"
-          BASE="https://github.com/kryptic-sh/sqeel/releases/download/v${V}"
-          for arch in aarch64-apple-darwin x86_64-apple-darwin; do
-            curl -fsSL "$BASE/sqeel-v${V}-${arch}.tar.gz.sha256" -o "sha.${arch}"
-          done
-          echo "aarch64=$(awk '{print $1}' sha.aarch64-apple-darwin)" >> "$GITHUB_OUTPUT"
-          echo "x86_64=$(awk '{print $1}' sha.x86_64-apple-darwin)" >> "$GITHUB_OUTPUT"
-
-      - name: Render formula
-        run: |
-          set -euo pipefail
-          mkdir -p out
-          sed \
-            -e "s|{VERSION}|${{ steps.tag.outputs.version }}|g" \
-            -e "s|{SHA256_AARCH64_DARWIN}|${{ steps.sha.outputs.aarch64 }}|g" \
-            -e "s|{SHA256_X86_64_DARWIN}|${{ steps.sha.outputs.x86_64 }}|g" \
-            pkg/homebrew/sqeel.rb.in > out/sqeel.rb
-          echo "--- rendered formula ---"
-          cat out/sqeel.rb
-
-      - name: Configure SSH for homebrew-tap
-        env:
-          BREW_SSH_KEY: ${{ secrets.BREW_SSH_KEY }}
-        run: |
-          set -euo pipefail
-          install -dm700 ~/.ssh
-          printf '%s\n' "$BREW_SSH_KEY" > ~/.ssh/brew
-          chmod 600 ~/.ssh/brew
-          # Pinned host keys. Source: https://api.github.com/meta (.ssh_keys).
-          cat > ~/.ssh/known_hosts <<'KNOWN_HOSTS_EOF'
-          github.com ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=
-          github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
-          github.com ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCj7ndNxQowgcQnjshcLrqPEiiphnt+VTTvDP6mHBL9j1aNUkY4Ue1gvwnGLVlOhGeYrnZaMgRK6+PKCUXaDbC7qtbW8gIkhL7aGCsOr/C56SJMy/BCZfxd1nWzAOxSDPgVsmerOBYfNqltV9/hWCqBywINIR+5dIg6JTJ72pcEpEjcYgXkE2YEFXV1JHnsKgbLWNlhScqb2UmyRkQyytRLtL+38TGxkxCflmO+5Z8CSSNY7GidjMIZ7Q4zMjA2n1nGrlTDkzwDCsw+wqFPGQA179cnfGWOWRVruj16z6XyvxvjJwbz0wQZ75XK5tKSb7FNyeIEs4TT4jk+S4dhPeAUC5y+bDYirYgM4GC7uEnztnZyaVWQ7B381AK4Qdrwt51ZqExKbQpTUNn+EjqoTwvqNj4kqx5QUCI0ThS/YkOxJCXmPUWZbhjpCg56i+2aB6CmK2JGhn57K5mj0MNdBXA4/WnwH6XoPWJzK5Nyu2zB3nAZp+S5hpQs+p1vN1/wsjk=
-          KNOWN_HOSTS_EOF
-          chmod 600 ~/.ssh/known_hosts
-
-      - name: Push formula to homebrew-tap
-        run: |
-          # Assigned HERE, not in an `env:` block: a `~` inside an env value is
-          # never expanded. git runs this via `sh -c`, tilde expansion does not
-          # apply to the result of a parameter expansion, and ssh does not expand
-          # `~` in a `-o` value either -- so the pin below would go unread and
-          # StrictHostKeyChecking=yes would fail with "No ED25519 host key is
-          # known". That is exactly how buffr's v0.14.7 AUR publish broke.
-          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/brew -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts"
-          set -euo pipefail
-          git config --global user.name  "sqeel-ci"
-          git config --global user.email "ci@kryptic.sh"
-          git clone git@github.com:kryptic-sh/homebrew-tap.git tap
-          mkdir -p tap/Formula
-          cp out/sqeel.rb tap/Formula/sqeel.rb
-          cd tap
-          git add Formula/sqeel.rb
-          if git diff --cached --quiet; then
-            echo "no changes vs current tap head; nothing to push"
-            exit 0
-          fi
-          git commit -m "sqeel ${{ steps.tag.outputs.version }}"
-          git push origin HEAD:main
-
-  # Scoop bucket auto-publish for `sqeel`. Pulls the just-uploaded Windows
-  # zip checksum off the release, renders pkg/scoop/sqeel.json.in, and pushes
-  # the manifest to kryptic-sh/scoop-bucket over SSH. Same trigger and
-  # `needs: [build]` cascade as brew-tap, so the Windows sidecar exists by
-  # the time this runs.
-  #
-  # Required org/repo secret:
-  #   SCOOP_SSH_KEY — ed25519 private key whose public half is registered
-  #                   as a deploy key (write access) on
-  #                   kryptic-sh/scoop-bucket. Org-level, shared with the
-  #                   other kryptic-sh repos that publish there; this repo
-  #                   must be in its selected repositories.
   scoop-bucket:
-    name: Publish sqeel manifest to scoop-bucket
+    name: Publish Scoop manifest
     needs: [build, github-release]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
     environment: release
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v7
-
-      - name: Resolve version
-        id: tag
-        run: |
-          set -euo pipefail
-          TAG="${GITHUB_REF_NAME}"
-          VERSION="${TAG#v}"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "release tag: $TAG (manifest version=$VERSION)"
-
-      - name: Fetch Windows sha256 sidecar
-        id: sha
-        run: |
-          set -euo pipefail
-          V="${{ steps.tag.outputs.version }}"
-          BASE="https://github.com/kryptic-sh/sqeel/releases/download/v${V}"
-          curl -fsSL "$BASE/sqeel-v${V}-x86_64-pc-windows-msvc.zip.sha256" -o sha.win
-          echo "x86_64=$(awk '{print $1}' sha.win)" >> "$GITHUB_OUTPUT"
-
-      - name: Render manifest
-        run: |
-          set -euo pipefail
-          mkdir -p out
-          sed \
-            -e "s|{VERSION}|${{ steps.tag.outputs.version }}|g" \
-            -e "s|{SHA256_X86_64_WINDOWS}|${{ steps.sha.outputs.x86_64 }}|g" \
-            pkg/scoop/sqeel.json.in > out/sqeel.json
-          echo "--- rendered manifest ---"
-          cat out/sqeel.json
-
-      - name: Configure SSH for scoop-bucket
-        env:
-          SCOOP_SSH_KEY: ${{ secrets.SCOOP_SSH_KEY }}
-        run: |
-          set -euo pipefail
-          install -dm700 ~/.ssh
-          printf '%s\n' "$SCOOP_SSH_KEY" > ~/.ssh/scoop
-          chmod 600 ~/.ssh/scoop
-          # Pinned host keys. Source: https://api.github.com/meta (.ssh_keys).
-          cat > ~/.ssh/known_hosts <<'KNOWN_HOSTS_EOF'
-          github.com ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=
-          github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
-          github.com ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCj7ndNxQowgcQnjshcLrqPEiiphnt+VTTvDP6mHBL9j1aNUkY4Ue1gvwnGLVlOhGeYrnZaMgRK6+PKCUXaDbC7qtbW8gIkhL7aGCsOr/C56SJMy/BCZfxd1nWzAOxSDPgVsmerOBYfNqltV9/hWCqBywINIR+5dIg6JTJ72pcEpEjcYgXkE2YEFXV1JHnsKgbLWNlhScqb2UmyRkQyytRLtL+38TGxkxCflmO+5Z8CSSNY7GidjMIZ7Q4zMjA2n1nGrlTDkzwDCsw+wqFPGQA179cnfGWOWRVruj16z6XyvxvjJwbz0wQZ75XK5tKSb7FNyeIEs4TT4jk+S4dhPeAUC5y+bDYirYgM4GC7uEnztnZyaVWQ7B381AK4Qdrwt51ZqExKbQpTUNn+EjqoTwvqNj4kqx5QUCI0ThS/YkOxJCXmPUWZbhjpCg56i+2aB6CmK2JGhn57K5mj0MNdBXA4/WnwH6XoPWJzK5Nyu2zB3nAZp+S5hpQs+p1vN1/wsjk=
-          KNOWN_HOSTS_EOF
-          chmod 600 ~/.ssh/known_hosts
-
-      - name: Push manifest to scoop-bucket
-        run: |
-          # Assigned HERE, not in an `env:` block: a `~` inside an env value is
-          # never expanded. git runs this via `sh -c`, tilde expansion does not
-          # apply to the result of a parameter expansion, and ssh does not expand
-          # `~` in a `-o` value either -- so the pin below would go unread and
-          # StrictHostKeyChecking=yes would fail with "No ED25519 host key is
-          # known". That is exactly how buffr's v0.14.7 AUR publish broke.
-          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/scoop -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts"
-          set -euo pipefail
-          git config --global user.name  "sqeel-ci"
-          git config --global user.email "ci@kryptic.sh"
-          git clone git@github.com:kryptic-sh/scoop-bucket.git bucket
-          mkdir -p bucket/bucket
-          cp out/sqeel.json bucket/bucket/sqeel.json
-          cd bucket
-          git add bucket/sqeel.json
-          if git diff --cached --quiet; then
-            echo "no changes vs current bucket head; nothing to push"
-            exit 0
-          fi
-          git commit -m "sqeel ${{ steps.tag.outputs.version }}"
-          git push origin HEAD:main
+      - uses: kryptic-sh/actions/scoop-bucket@v0.6.0
+        with:
+          ssh-key: ${{ secrets.SCOOP_SSH_KEY }}
+          description: ${{ env.APK_DESCRIPTION }}
+          homepage: ${{ env.APK_URL }}
+          license: ${{ env.APK_LICENSE }}
 
   # Release jobs run on a v* ref only. A workflow_dispatch from a v* tag runs
   # them too, which is a re-run of a release; from a branch they are skipped.
@@ -638,7 +411,7 @@ jobs:
       # crates-publish needs cargo 1.90 or later.
       - run: rustup update --no-self-update stable
 
-      - uses: kryptic-sh/actions/crates-publish@v0.4.0
+      - uses: kryptic-sh/actions/crates-publish@v0.6.0
         with:
           token: ${{ secrets.CARGO_REGISTRY_TOKEN }}
       # The action returns once the sparse index lists the version; this reads
@@ -677,16 +450,20 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: kryptic-sh/actions/github-release@v0.4.0
+      - uses: kryptic-sh/actions/github-release@v0.6.0
 
   # Rehearses the release on every push to main. The changelog must hold the
   # section for the current version. crates-publish packages every crate,
   # runs `cargo publish --dry-run` on those not yet on crates.io, and
-  # compares each published version with its upload by content: a crate
-  # changed without a version bump only warns while every crate is
-  # published, and fails once some crate is not (a release candidate). The
-  # alpine-apk dry run builds the .apk from a stand-in tarball. No token; a
-  # dry run only reads crates.io.
+  # compares each published version with its upload by content. A published
+  # crate changed without a version bump only warns, and fails when a crate
+  # already on crates.io has no entry at this tree's version (a release
+  # candidate); a crate never published does not count. While a published
+  # crate has changed, the unpublished ones are not rehearsed. The
+  # alpine-apk dry run builds the .apk from a stand-in tarball. The aur-bin,
+  # brew-tap and scoop-bucket dry runs render and check each channel's file
+  # against the current version's release, once it exists. No token and no
+  # `release` environment; a dry run reads no secret.
   rehearse-release:
     name: Rehearse the release
     if: github.ref == 'refs/heads/main'
@@ -715,11 +492,11 @@ jobs:
           crate=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name=="sqeel") | .version')
           echo "tag=v$crate" >> "$GITHUB_OUTPUT"
           echo "version=$crate" >> "$GITHUB_OUTPUT"
-      - uses: kryptic-sh/actions/github-release@v0.4.0
+      - uses: kryptic-sh/actions/github-release@v0.6.0
         with:
           tag: ${{ steps.version.outputs.tag }}
           dry-run: "true"
-      - uses: kryptic-sh/actions/crates-publish@v0.4.0
+      - uses: kryptic-sh/actions/crates-publish@v0.6.0
         with:
           dry-run: "true"
       # A stand-in for the release's musl tarball: alpine-apk only installs
@@ -739,7 +516,7 @@ jobs:
           cp README.md LICENSE stub/
           tar -czf "sqeel-$TAG-x86_64-unknown-linux-musl.tar.gz" -C stub .
       - if: ${{ !contains(steps.version.outputs.version, '-') }}
-        uses: kryptic-sh/actions/alpine-apk@v0.4.0
+        uses: kryptic-sh/actions/alpine-apk@v0.6.0
         with:
           dry-run: "true"
           tarball: sqeel-${{ steps.version.outputs.tag }}-x86_64-unknown-linux-musl.tar.gz
@@ -750,3 +527,61 @@ jobs:
           license: ${{ env.APK_LICENSE }}
           completions: "true"
           man: "true"
+      # The package channels' dry runs read the .sha256 files of the release
+      # of the current version, so they run once that release exists: the
+      # bump commit's own run, before its tag, skips them. A prerelease has no
+      # channel jobs, so it skips them too.
+      - id: released
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          REPOSITORY: ${{ github.repository }}
+        shell: bash
+        run: |
+          if [[ "$TAG" == *-* ]]; then
+            echo "::notice::Skipping the package channels' dry runs: $TAG is a prerelease"
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          url="https://github.com/$REPOSITORY/releases/download/$TAG/sqeel-$TAG-x86_64-unknown-linux-gnu.tar.gz.sha256"
+          code=$(curl -sSL -o /dev/null -w '%{http_code}' --retry 3 "$url")
+          case "$code" in
+            200) echo "exists=true" >> "$GITHUB_OUTPUT" ;;
+            404)
+              echo "::notice::Skipping the package channels' dry runs: $TAG has no release yet"
+              echo "exists=false" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::$url answered $code, not 200 or 404"
+              exit 1
+              ;;
+          esac
+      - if: steps.released.outputs.exists == 'true'
+        uses: kryptic-sh/actions/aur-bin@v0.6.0
+        with:
+          dry-run: "true"
+          tag: ${{ steps.version.outputs.tag }}
+          description: ${{ env.AUR_DESCRIPTION }}
+          url: ${{ env.APK_URL }}
+          license: ${{ env.APK_LICENSE }}
+          depends: libxcb gcc-libs
+          completions: "true"
+          man: "true"
+          files: pkg/aur/LICENSE pkg/aur/.gitignore
+      - if: steps.released.outputs.exists == 'true'
+        uses: kryptic-sh/actions/brew-tap@v0.6.0
+        with:
+          dry-run: "true"
+          tag: ${{ steps.version.outputs.tag }}
+          description: ${{ env.APK_DESCRIPTION }}
+          homepage: ${{ env.APK_URL }}
+          license: ${{ env.APK_LICENSE }}
+          completions: "true"
+          man: "true"
+      - if: steps.released.outputs.exists == 'true'
+        uses: kryptic-sh/actions/scoop-bucket@v0.6.0
+        with:
+          dry-run: "true"
+          tag: ${{ steps.version.outputs.tag }}
+          description: ${{ env.APK_DESCRIPTION }}
+          homepage: ${{ env.APK_URL }}
+          license: ${{ env.APK_LICENSE }}

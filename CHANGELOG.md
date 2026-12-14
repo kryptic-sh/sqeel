@@ -40,6 +40,15 @@ patch bumps.
   only after the crates.io publish and the release notes succeed. A publish that
   fails now leaves the GitHub release without notes until it is fixed, since
   GitHub's generated notes are gone.
+- The AUR, Homebrew and Scoop publishes run through the shared `aur-bin`,
+  `brew-tap` and `scoop-bucket` actions, which check each rendered file against
+  the release's `.sha256` files (and `brew style` for the formula) before they
+  push. The packages install the same files as before, and
+  `pkg/aur/PKGBUILD-bin.in`, `pkg/homebrew/sqeel.rb.in` and
+  `pkg/scoop/sqeel.json.in` are gone, as the actions generate them. A prerelease
+  tag (`v1.2.3-rc1`) no longer publishes to the AUR, the tap or the bucket,
+  since makepkg rejects a hyphenated version and the stable tap and bucket
+  should not hold a prerelease.
 
 ### Fixed
 

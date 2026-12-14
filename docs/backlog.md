@@ -35,25 +35,45 @@ whose inputs changed, judged from the PR's changed files. Not started.
   `pkg/alpine/APKBUILD.in`, and `crates-publish`'s dry run lists the same four
   crates in the old loop's order. The `crates-publish` problem of v0.3.0 (cargo
   packs the commit sha and `Cargo.lock` into every `.crate`, so a published
-  version never matched its checksum) is fixed in v0.4.0, which the workflow now
-  pins: a crate whose contents are unchanged is skipped with a notice, and a
-  changed-but-unbumped crate fails, in a real run and in a dry run on a release
-  candidate; between cuts, when every crate is published, a dry run only warns.
-  **Owner's decision, not yet done:** sqeel-config, sqeel-core and sqeel-tui
-  move to `version.workspace = true`, in the next release cut's bump commit and
-  not before. A version-only change between cuts makes `rehearse-release` fail
-  on `main`: the libraries become unpublished 0.7.1 (a release candidate), and
-  the published `sqeel` 0.7.1 then differs from its upload, since its
-  `Cargo.toml` requirements on them changed. In the cut the bump makes all four
-  crates unpublished versions, so it must publish all four (internal
-  requirements move to the new minor with it), and lands green.
-- **Move the rest of the release jobs onto shared actions.** `aur-bin`,
-  `brew-tap` and `scoop-bucket` still carry their own steps because their
-  actions do not exist yet; migrate each when it is tagged in
-  `kryptic-sh/actions`. The `deny` job still runs
-  `EmbarkStudios/cargo-deny-action@v2` rather than the shared `cargo-deny`
-  action, which pins cargo-deny 0.22.3: switch once `deny.toml` is checked
-  against that version.
+  version never matched its checksum) is fixed since v0.4.0, and the workflow
+  now pins v0.6.0: a crate whose contents are unchanged is skipped with a
+  notice, and a changed-but-unbumped crate fails in a real run. In a dry run it
+  fails only on a release candidate, a commit where a crate already on crates.io
+  has no entry at this tree's version; otherwise (between cuts, or with a crate
+  never published) it only warns, and the unpublished crates are not rehearsed
+  while a published one has changed. **Owner's decision, not yet done:**
+  sqeel-config, sqeel-core and sqeel-tui move to `version.workspace = true`, in
+  the next release cut's bump commit and not before. A version-only change
+  between cuts makes `rehearse-release` fail on `main`: the libraries become
+  unpublished 0.7.1 (a release candidate), and the published `sqeel` 0.7.1 then
+  differs from its upload, since its `Cargo.toml` requirements on them changed.
+  In the cut the bump makes all four crates unpublished versions, so it must
+  publish all four (internal requirements move to the new minor with it), and
+  lands green.
+- **Unverified until the next tag: the AUR, Homebrew and Scoop jobs now run on
+  the shared actions.** `aur-bin`, `brew-tap` and `scoop-bucket` call the
+  actions of the same names (generated mode, no templates), and only a tag run
+  proves a real publish. `rehearse-release` dry-runs all three on `main`
+  whenever the current version's release exists (it reads that release's
+  `.sha256` files): they run on every push to `main` except between a bump
+  commit and its tag, where the release does not exist yet and they skip with a
+  notice. Checked by hand before the switch (2026-09-21, against v0.7.0): the
+  Scoop manifest's hash matched the Windows zip, `sqeel.exe` sits at the zip's
+  root and runs, and the `autoupdate` URL resolved to the same zip. The org
+  secret `SCOOP_SSH_KEY` is granted to this repo (the organization-secrets API
+  listed it), as it is for krypt, whose Scoop job publishes. The `deny` job
+  still runs `EmbarkStudios/cargo-deny-action@v2` rather than the shared
+  `cargo-deny` action, which pins cargo-deny 0.22.3: switch once `deny.toml` is
+  checked against that version.
+- **Move the package-channel SSH keys into the `release` environment (owner sets
+  the secrets).** `aur-bin`, `brew-tap` and `scoop-bucket` run in the `release`
+  environment and read `secrets.AUR_SSH_KEY`, `secrets.BREW_SSH_KEY` and
+  `secrets.SCOOP_SSH_KEY`, but those are org secrets today: the GitHub API
+  (names only, 2026-12-14) shows the `release` environment holds none, so the
+  environment gates the jobs without holding their keys. The owner creates the
+  three as `release` environment secrets; the workflow needs no change for the
+  keys to resolve. The same change must drop the "an org secret today" wording
+  from the comment above `aur-bin` in `.github/workflows/ci.yml`.
 - **Add a cargo-audit job to CI.** (2026-11-28.) The owner wants every
   kryptic-sh repo we own to run both cargo-deny and cargo-audit in CI. This one
   runs cargo-deny (`.github/workflows/ci.yml`) but has no cargo-audit job. lyr's
