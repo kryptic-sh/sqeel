@@ -456,8 +456,8 @@ jobs:
   # section for the current version. crates-publish packages every crate,
   # runs `cargo publish --dry-run` on those not yet on crates.io, and
   # compares each published version with its upload by content. A published
-  # crate changed without a version bump only warns, and fails when a crate
-  # already on crates.io has no entry at this tree's version (a release
+  # crate changed without a version bump warns, and fails instead when a
+  # crate already on crates.io has no entry at this tree's version (a release
   # candidate); a crate never published does not count. While a published
   # crate has changed, the unpublished ones are not rehearsed. The
   # alpine-apk dry run builds the .apk from a stand-in tarball. The aur-bin,
