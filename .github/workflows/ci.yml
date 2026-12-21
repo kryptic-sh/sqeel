@@ -101,7 +101,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: kryptic-sh/actions/machete@70a74f0c11e1d292a9f60511fd4e47a1ee1da217 # v0.6.4
+      - uses: kryptic-sh/actions/machete@db415710c9b71ae6232411e1f7bdc665f568bb4c # v0.7.0
 
   # A bad tag must fail before anything is public, and `github-release`
   # makes the release public. On a v* ref this checks the tag against
@@ -133,7 +133,7 @@ jobs:
             exit 1
           fi
       - if: startsWith(github.ref, 'refs/tags/v')
-        uses: kryptic-sh/actions/github-release@70a74f0c11e1d292a9f60511fd4e47a1ee1da217 # v0.6.4
+        uses: kryptic-sh/actions/github-release@db415710c9b71ae6232411e1f7bdc665f568bb4c # v0.7.0
         with:
           dry-run: "true"
 
@@ -192,13 +192,6 @@ jobs:
             zigbuild_target: ""
             zig: "false"
             macos_min: "11.0"
-            suffix: ""
-            archive: tar.gz
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            zigbuild_target: ""
-            zig: "false"
-            macos_min: "10.15"
             suffix: ""
             archive: tar.gz
 
@@ -315,7 +308,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: kryptic-sh/actions/alpine-apk@70a74f0c11e1d292a9f60511fd4e47a1ee1da217 # v0.6.4
+      - uses: kryptic-sh/actions/alpine-apk@db415710c9b71ae6232411e1f7bdc665f568bb4c # v0.7.0
         with:
           description: ${{ env.APK_DESCRIPTION }}
           url: ${{ env.APK_URL }}
@@ -350,7 +343,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: kryptic-sh/actions/aur-bin@70a74f0c11e1d292a9f60511fd4e47a1ee1da217 # v0.6.4
+      - uses: kryptic-sh/actions/aur-bin@db415710c9b71ae6232411e1f7bdc665f568bb4c # v0.7.0
         with:
           ssh-key: ${{ secrets.AUR_SSH_KEY }}
           description: ${{ env.AUR_DESCRIPTION }}
@@ -372,7 +365,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: kryptic-sh/actions/brew-tap@70a74f0c11e1d292a9f60511fd4e47a1ee1da217 # v0.6.4
+      - uses: kryptic-sh/actions/brew-tap@db415710c9b71ae6232411e1f7bdc665f568bb4c # v0.7.0
         with:
           ssh-key: ${{ secrets.BREW_SSH_KEY }}
           description: ${{ env.APK_DESCRIPTION }}
@@ -392,7 +385,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: kryptic-sh/actions/scoop-bucket@70a74f0c11e1d292a9f60511fd4e47a1ee1da217 # v0.6.4
+      - uses: kryptic-sh/actions/scoop-bucket@db415710c9b71ae6232411e1f7bdc665f568bb4c # v0.7.0
         with:
           ssh-key: ${{ secrets.SCOOP_SSH_KEY }}
           description: ${{ env.APK_DESCRIPTION }}
@@ -434,7 +427,7 @@ jobs:
       # crates-publish needs cargo 1.90 or later.
       - run: rustup update --no-self-update stable
 
-      - uses: kryptic-sh/actions/crates-publish@70a74f0c11e1d292a9f60511fd4e47a1ee1da217 # v0.6.4
+      - uses: kryptic-sh/actions/crates-publish@db415710c9b71ae6232411e1f7bdc665f568bb4c # v0.7.0
         with:
           token: ${{ secrets.CARGO_REGISTRY_TOKEN }}
       # The action returns once the sparse index lists the version; this reads
@@ -478,7 +471,7 @@ jobs:
           pattern: sqeel-*
           merge-multiple: true
           path: dist
-      - uses: kryptic-sh/actions/github-release@70a74f0c11e1d292a9f60511fd4e47a1ee1da217 # v0.6.4
+      - uses: kryptic-sh/actions/github-release@db415710c9b71ae6232411e1f7bdc665f568bb4c # v0.7.0
         with:
           files: dist/*
 
@@ -523,11 +516,11 @@ jobs:
           crate=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name=="sqeel") | .version')
           echo "tag=v$crate" >> "$GITHUB_OUTPUT"
           echo "version=$crate" >> "$GITHUB_OUTPUT"
-      - uses: kryptic-sh/actions/github-release@70a74f0c11e1d292a9f60511fd4e47a1ee1da217 # v0.6.4
+      - uses: kryptic-sh/actions/github-release@db415710c9b71ae6232411e1f7bdc665f568bb4c # v0.7.0
         with:
           tag: ${{ steps.version.outputs.tag }}
           dry-run: "true"
-      - uses: kryptic-sh/actions/crates-publish@70a74f0c11e1d292a9f60511fd4e47a1ee1da217 # v0.6.4
+      - uses: kryptic-sh/actions/crates-publish@db415710c9b71ae6232411e1f7bdc665f568bb4c # v0.7.0
         with:
           dry-run: "true"
       # A stand-in for the release's musl tarball: alpine-apk only installs
@@ -547,7 +540,7 @@ jobs:
           cp README.md LICENSE stub/
           tar -czf "sqeel-$TAG-x86_64-unknown-linux-musl.tar.gz" -C stub .
       - if: ${{ !contains(steps.version.outputs.version, '-') }}
-        uses: kryptic-sh/actions/alpine-apk@70a74f0c11e1d292a9f60511fd4e47a1ee1da217 # v0.6.4
+        uses: kryptic-sh/actions/alpine-apk@db415710c9b71ae6232411e1f7bdc665f568bb4c # v0.7.0
         with:
           dry-run: "true"
           tarball: sqeel-${{ steps.version.outputs.tag }}-x86_64-unknown-linux-musl.tar.gz
@@ -587,7 +580,7 @@ jobs:
               ;;
           esac
       - if: steps.released.outputs.exists == 'true'
-        uses: kryptic-sh/actions/aur-bin@70a74f0c11e1d292a9f60511fd4e47a1ee1da217 # v0.6.4
+        uses: kryptic-sh/actions/aur-bin@db415710c9b71ae6232411e1f7bdc665f568bb4c # v0.7.0
         with:
           dry-run: "true"
           tag: ${{ steps.version.outputs.tag }}
@@ -599,7 +592,7 @@ jobs:
           man: "true"
           files: pkg/aur/LICENSE pkg/aur/.gitignore
       - if: steps.released.outputs.exists == 'true'
-        uses: kryptic-sh/actions/brew-tap@70a74f0c11e1d292a9f60511fd4e47a1ee1da217 # v0.6.4
+        uses: kryptic-sh/actions/brew-tap@db415710c9b71ae6232411e1f7bdc665f568bb4c # v0.7.0
         with:
           dry-run: "true"
           tag: ${{ steps.version.outputs.tag }}
@@ -609,7 +602,7 @@ jobs:
           completions: "true"
           man: "true"
       - if: steps.released.outputs.exists == 'true'
-        uses: kryptic-sh/actions/scoop-bucket@70a74f0c11e1d292a9f60511fd4e47a1ee1da217 # v0.6.4
+        uses: kryptic-sh/actions/scoop-bucket@db415710c9b71ae6232411e1f7bdc665f568bb4c # v0.7.0
         with:
           dry-run: "true"
           tag: ${{ steps.version.outputs.tag }}
@@ -629,7 +622,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: kryptic-sh/actions/ci-verdict@70a74f0c11e1d292a9f60511fd4e47a1ee1da217 # v0.6.4
+      - uses: kryptic-sh/actions/ci-verdict@db415710c9b71ae6232411e1f7bdc665f568bb4c # v0.7.0
         with:
           needs: ${{ toJSON(needs) }}
           allow-skipped: preflight build rehearse-release

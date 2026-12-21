@@ -29,7 +29,7 @@ Each release publishes binary artifacts for:
 | Linux (musl) | x86_64          | `.tar.gz`    |
 | Alpine Linux | x86_64          | `.apk`       |
 | Arch Linux   | x86_64, aarch64 | AUR (`paru`) |
-| macOS        | arm64, x86_64   | `.tar.gz`    |
+| macOS        | arm64           | `.tar.gz`    |
 | Windows      | x86_64          | `.zip`       |
 | Windows      | x86_64          | Scoop        |
 
@@ -95,7 +95,7 @@ Results hidden → editor fills right pane. Query runs → results expand to 50%
 
 ## Install
 
-**macOS (Homebrew)**
+**macOS (Homebrew, Apple Silicon)**
 
 ```sh
 brew install kryptic-sh/tap/sqeel

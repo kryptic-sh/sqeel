@@ -50,6 +50,14 @@ patch bumps.
   since makepkg rejects a hyphenated version and the stable tap and bucket
   should not hold a prerelease.
 
+### Removed
+
+- Intel macOS (`x86_64-apple-darwin`) support: releases no longer ship the
+  `sqeel-vX.Y.Z-x86_64-apple-darwin.tar.gz` archive or its `.sha256`, and the
+  Homebrew formula (`brew install kryptic-sh/tap/sqeel`) installs on Apple
+  Silicon only. From the next release, macOS builds are Apple Silicon
+  (`aarch64-apple-darwin`) only.
+
 ### Fixed
 
 - The Alpine `.apk` is built by the shared `alpine-apk` action in a pinned
