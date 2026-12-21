@@ -36,20 +36,20 @@ whose inputs changed, judged from the PR's changed files. Not started.
   crates in the old loop's order. The `crates-publish` problem of v0.3.0 (cargo
   packs the commit sha and `Cargo.lock` into every `.crate`, so a published
   version never matched its checksum) is fixed since v0.4.0, and the workflow
-  now pins v0.6.0: a crate whose contents are unchanged is skipped with a
-  notice, and a changed-but-unbumped crate fails in a real run. In a dry run it
-  fails only on a release candidate, a commit where a crate already on crates.io
-  has no entry at this tree's version; otherwise (between cuts, or with a crate
-  never published) it only warns, and the unpublished crates are not rehearsed
-  while a published one has changed. **Owner's decision, not yet done:**
-  sqeel-config, sqeel-core and sqeel-tui move to `version.workspace = true`, in
-  the next release cut's bump commit and not before. A version-only change
-  between cuts makes `rehearse-release` fail on `main`: the libraries become
-  unpublished 0.7.1 (a release candidate), and the published `sqeel` 0.7.1 then
-  differs from its upload, since its `Cargo.toml` requirements on them changed.
-  In the cut the bump makes all four crates unpublished versions, so it must
-  publish all four (internal requirements move to the new minor with it), and
-  lands green.
+  now pins v0.6.4 by commit: a crate whose contents are unchanged is skipped
+  with a notice, and a changed-but-unbumped crate fails in a real run. In a dry
+  run it fails only on a release candidate, a commit where a crate already on
+  crates.io has no entry at this tree's version; otherwise (between cuts, or
+  with a crate never published) it only warns, and the unpublished crates are
+  not rehearsed while a published one has changed. **Owner's decision, not yet
+  done:** sqeel-config, sqeel-core and sqeel-tui move to
+  `version.workspace = true`, in the next release cut's bump commit and not
+  before. A version-only change between cuts makes `rehearse-release` fail on
+  `main`: the libraries become unpublished 0.7.1 (a release candidate), and the
+  published `sqeel` 0.7.1 then differs from its upload, since its `Cargo.toml`
+  requirements on them changed. In the cut the bump makes all four crates
+  unpublished versions, so it must publish all four (internal requirements move
+  to the new minor with it), and lands green.
 - **Unverified until the next tag: the AUR, Homebrew and Scoop jobs now run on
   the shared actions.** `aur-bin`, `brew-tap` and `scoop-bucket` call the
   actions of the same names (generated mode, no templates), and only a tag run

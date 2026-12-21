@@ -3581,7 +3581,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
- "url",
  "vt100",
 ]
 
@@ -3608,7 +3607,6 @@ dependencies = [
  "anyhow",
  "bigdecimal",
  "chrono",
- "dirs",
  "duckdb",
  "hjkl-bonsai",
  "hjkl-config",
