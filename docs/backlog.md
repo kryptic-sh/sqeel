@@ -126,31 +126,22 @@ history.
 
 ## Dependencies
 
-- **Replace chrono with jiff.** (2026-11-28.) **Needs the owner's final decision
-  and discussion; nothing is changed until then.** RUSTSEC-2026-0543
-  (2026-09-14) marks every chrono version unmaintained, with no patched release.
-  Its maintainer soft-deprecated chrono and chrono-tz in chronotope/chrono#1768
-  and recommends jiff (1.0 since; the advisory waited for it); the advisory also
-  lists `time`. kryptic-sh/lyr is moving to jiff on the owner's call
-  (2026-11-28); kryptic-sh/infr dropped chrono for the C library's `strftime`
-  instead, since it used one function. Here chrono is used two ways. sqeel-tui
-  stamps a file name with `chrono::Utc::now().format(..)` (`ex.rs`), which jiff
-  covers. sqeel-core decodes date and time columns through sqlx's `chrono`
-  feature (`db.rs`,
-  `try_get::<chrono::NaiveDate | NaiveTime | NaiveDateTime | DateTime<Utc>>`),
-  and sqlx 0.9 has no jiff support, only `chrono` and `time`. So dropping chrono
-  here means sqlx's `time` feature for the decoding (or decoding those columns
-  as text), plus jiff or `time` for the stamp; jiff alone cannot do it. The
-  question is which, or whether to keep chrono with an ignore until sqlx
-  supports jiff.
+- **Replace chrono with jiff.** (2026-11-28.) The owner decided on 2026-12-22 to
+  migrate before the next release, as far as it goes. sqeel-tui is on jiff. What
+  keeps chrono in the tree:
+  - **arrow** (`arrow-array`, `arrow-arith`, `arrow-cast`) requires chrono
+    unconditionally and reaches the tree through duckdb, a default feature of
+    sqeel-core.
+  - **sqeel-core** decodes date and time columns through sqlx's `chrono` feature
+    (`db.rs`). sqlx 0.9.0 has features for `chrono` and `time` only, none for
+    jiff. Moving to `time` would gain nothing while arrow requires chrono.
 
-  `deny.toml` now ignores RUSTSEC-2026-0543, and the ignore must go when chrono
-  leaves the tree. Arrow (`arrow-array`, `arrow-arith`, `arrow-cast`) requires
-  chrono unconditionally and reaches the tree through duckdb, a default feature
-  of sqeel-core, while sqlx uses chrono only through sqeel's own `chrono`
-  feature. So replacing sqeel's own uses, including moving sqlx to its `time`
-  feature, still leaves chrono in the tree while duckdb is enabled, and the
-  ignore stays until then.
+  chrono can leave the tree once arrow no longer requires it (or duckdb goes)
+  and sqeel-core decodes without it: through jiff, if sqlx gains support or
+  through `jiff-sqlx`, which sqlx's FAQ points at (its sqlx version and database
+  coverage are not checked, and it would be a new dependency, so the owner's
+  call); through sqlx's `time` feature; or as text. `deny.toml` ignores
+  RUSTSEC-2026-0543 (chrono is unmaintained, no vulnerability) until then.
 
 - **`tree-sitter-sequel` and `hjkl-bonsai` have to agree on one `cc`.** Cargo
   resolves a single 1.x `cc` for every target in the graph. `tree-sitter-sequel`

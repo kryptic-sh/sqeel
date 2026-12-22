@@ -239,6 +239,11 @@ pub(crate) fn run_migrate_secrets() -> Vec<(String, ToastKind)> {
     msgs
 }
 
+/// The UTC stamp that names a default `:export` file.
+pub(crate) fn export_stamp(now: jiff::Timestamp) -> String {
+    now.strftime("%Y%m%dT%H%M%SZ").to_string()
+}
+
 /// Parse and execute a `:export csv|json [<path>]` ex-command.
 ///
 /// Returns `Some((message, kind))` that the caller should push as a toast.
@@ -303,7 +308,7 @@ pub(crate) fn handle_export_cmd(cmd: &str, state: &AppState) -> Option<(String, 
             let conn_name = sqeel_core::persistence::sanitize_conn_slug(
                 state.active_connection.as_deref().unwrap_or("scratch"),
             );
-            let ts = chrono::Utc::now().format("%Y%m%dT%H%M%SZ");
+            let ts = export_stamp(jiff::Timestamp::now());
             let home = match dirs::home_dir() {
                 Some(h) => h,
                 None => {

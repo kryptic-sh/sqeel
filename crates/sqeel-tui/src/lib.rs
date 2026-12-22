@@ -5381,6 +5381,14 @@ mod tests {
 
     // ── :export command tests ────────────────────────────────────────────────
 
+    #[test]
+    fn export_stamp_is_zero_padded_utc() {
+        // 1970-01-02 03:04:05.6 UTC: every field after the year needs padding,
+        // and the fraction must not show.
+        let now = jiff::Timestamp::constant(97_445, 600_000_000);
+        assert_eq!(super::export_stamp(now), "19700102T030405Z");
+    }
+
     fn make_state_with_result(rows: Vec<Vec<Option<String>>>) -> AppState {
         let mut s = AppState::default();
         s.set_results(QueryResult {

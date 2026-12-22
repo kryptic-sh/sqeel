@@ -40,9 +40,9 @@ pulldown-cmark = { version = "0.13.4", default-features = false }
 unicode-width = "0.2"
 which = "8"
 hjkl-anvil = "0.43.4"
-chrono = "0.4"
 dirs = "7.0.0"
 tracing = "0.1"
+jiff = { version = "1.1.1", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 tempfile = "3"
