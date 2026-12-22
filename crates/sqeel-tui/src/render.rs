@@ -3637,7 +3637,7 @@ pub(crate) fn draw_add_connection(
     } else if focused == AddConnectionField::Url {
         "URL: mysql:// postgres:// sqlite: duckdb::memory: duckdb:/path"
     } else {
-        "Name: letters/digits/-/_  ·  Password stored in OS keyring (blank = URL inline)"
+        "Password not saved. Use URL (plain) or ~/.pgpass (Postgres)"
     };
     f.render_widget(
         Paragraph::new(hint_text).style(bg.add_modifier(Modifier::DIM)),
