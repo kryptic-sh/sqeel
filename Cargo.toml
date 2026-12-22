@@ -8,6 +8,7 @@ version = "0.7.1"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/kryptic-sh/sqeel"
-homepage = "https://sqeel.kryptic.sh"
+homepage = "https://www.kryptic.sh/projects/sqeel/"
 authors = ["mxaddict <mxaddict@kryptic.sh>"]
+rust-version = "1.95"
 

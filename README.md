@@ -1,12 +1,13 @@
 # sqeel
 
-Vim-native SQL client. Native Rust TUI. No Electron. No JVM.
+Vim-modal SQL client for the terminal with LSP-aware editing. Native Rust TUI.
+No Electron. No JVM.
 
 [![CI](https://github.com/kryptic-sh/sqeel/actions/workflows/ci.yml/badge.svg)](https://github.com/kryptic-sh/sqeel/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/release/kryptic-sh/sqeel)](https://github.com/kryptic-sh/sqeel/releases/latest)
 [![crates.io](https://img.shields.io/crates/v/sqeel.svg)](https://crates.io/crates/sqeel)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Website](https://img.shields.io/badge/website-kryptic.sh%2Fsqeel-7ee787)](https://www.kryptic.sh/sqeel/)
+[![Website](https://img.shields.io/badge/website-kryptic.sh%2Fprojects%2Fsqeel-7ee787)](https://www.kryptic.sh/projects/sqeel/)
 
 Modal SQL client built with [`ratatui`](https://crates.io/crates/ratatui). Vim
 bindings powered by [hjkl-engine](https://crates.io/crates/hjkl-engine).

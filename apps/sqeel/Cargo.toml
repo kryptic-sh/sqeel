@@ -1,6 +1,6 @@
 [package]
 name = "sqeel"
-description = "Vim-modal SQL client: TUI front-end for sqlx-backed connections with LSP-aware editing."
+description = "Vim-modal SQL client for the terminal with LSP-aware editing"
 keywords = ["sql", "vim", "tui", "client"]
 categories = ["database", "command-line-utilities"]
 version.workspace = true
@@ -9,8 +9,21 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 authors.workspace = true
+rust-version.workspace = true
 readme = "README.md"
 default-run = "sqeel"
+
+# Package channel values Cargo has no field for, read by the kryptic-sh/actions
+# packaging actions (alpine-apk, aur-bin, brew-tap, scoop-bucket).
+[package.metadata.kryptic]
+completions = true # `sqeel --completions bash|zsh|fish`
+man = true # `sqeel --man`
+
+[package.metadata.kryptic.aur]
+depends = ["libxcb", "gcc-libs"]
+
+[package.metadata.kryptic.scoop]
+notes = "Enable PowerShell completions: add 'sqeel --completions powershell | Out-String | Invoke-Expression' to your $PROFILE."
 
 [[bin]]
 name = "sqeel"

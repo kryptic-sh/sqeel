@@ -1,7 +1,7 @@
 # sqeel-tui
 
-Ratatui TUI front-end for [sqeel](https://sqeel.kryptic.sh) — the vim-native SQL
-client.
+Ratatui TUI front-end for [sqeel](https://www.kryptic.sh/projects/sqeel/) — the
+vim-modal SQL client for the terminal with LSP-aware editing.
 
 [![CI](https://github.com/kryptic-sh/sqeel-tui/actions/workflows/ci.yml/badge.svg)](https://github.com/kryptic-sh/sqeel-tui/actions/workflows/ci.yml)
 [![crates.io](https://img.shields.io/crates/v/sqeel-tui.svg)](https://crates.io/crates/sqeel-tui)

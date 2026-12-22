@@ -1,7 +1,8 @@
 # sqeel-config
 
-Config and connection storage for [sqeel](https://sqeel.kryptic.sh) — the
-vim-native SQL client.
+Config and connection storage for
+[sqeel](https://www.kryptic.sh/projects/sqeel/) — the vim-modal SQL client for
+the terminal with LSP-aware editing.
 
 [![CI](https://github.com/kryptic-sh/sqeel-config/actions/workflows/ci.yml/badge.svg)](https://github.com/kryptic-sh/sqeel-config/actions/workflows/ci.yml)
 [![crates.io](https://img.shields.io/crates/v/sqeel-config.svg)](https://crates.io/crates/sqeel-config)

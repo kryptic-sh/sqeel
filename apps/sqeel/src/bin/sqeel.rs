@@ -144,7 +144,9 @@ fn cleanup_sandbox(root: &std::path::Path) {
 const LONG_ABOUT: &str = concat!(
     "\n",
     include_str!("art.txt"),
-    "\nFast vim-native SQL client · v",
+    "\n",
+    env!("CARGO_PKG_DESCRIPTION"),
+    " · v",
     env!("CARGO_PKG_VERSION"),
 );
 
@@ -152,7 +154,7 @@ const LONG_ABOUT: &str = concat!(
 #[command(
     name = "sqeel",
     version,
-    about = "Fast vim-native SQL client",
+    about,
     long_about = LONG_ABOUT,
 )]
 struct Args {

@@ -1,7 +1,7 @@
 # sqeel-core
 
-Core SQL engine for [sqeel](https://sqeel.kryptic.sh) — the vim-native SQL
-client.
+Core SQL engine for [sqeel](https://www.kryptic.sh/projects/sqeel/) — the
+vim-modal SQL client for the terminal with LSP-aware editing.
 
 [![CI](https://github.com/kryptic-sh/sqeel-core/actions/workflows/ci.yml/badge.svg)](https://github.com/kryptic-sh/sqeel-core/actions/workflows/ci.yml)
 [![crates.io](https://img.shields.io/crates/v/sqeel-core.svg)](https://crates.io/crates/sqeel-core)

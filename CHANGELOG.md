@@ -49,6 +49,27 @@ patch bumps.
   tag (`v1.2.3-rc1`) no longer publishes to the AUR, the tap or the bucket,
   since makepkg rejects a hyphenated version and the stable tap and bucket
   should not hold a prerelease.
+- The package description is now "Vim-modal SQL client for the terminal with
+  LSP-aware editing" on crates.io (`sqeel`), Homebrew, Scoop and Alpine, in
+  place of "Modal SQL workbench for the terminal" (and, on crates.io and the
+  AUR, a longer wording), and that text followed by " (binary release)" on the
+  AUR, all read from `Cargo.toml`. `sqeel --help` opens with the same text, in
+  place of "Fast vim-native SQL client".
+- The AUR, Homebrew, Scoop and Alpine packages name
+  <https://www.kryptic.sh/projects/sqeel/> as sqeel's homepage, in place of
+  <https://sqeel.kryptic.sh/>, and every crate on crates.io now lists it as its
+  homepage.
+- The AUR package's maintainer changed from
+  `kryptic.sh <hello at kryptic dot sh>` to `mxaddict <mxaddict@kryptic.sh>`,
+  and the AUR repository's `LICENSE` (the 0BSD license that Arch puts AUR
+  package sources under) now names `mxaddict <mxaddict@kryptic.sh>` as its
+  copyright holder in place of `kryptic.sh`; sqeel itself is still MIT.
+- The Scoop manifest tells you how to enable PowerShell completions: add
+  `sqeel --completions powershell | Out-String | Invoke-Expression` to your
+  `$PROFILE`.
+- The `sqeel` crate declares Rust 1.95 as its minimum supported version
+  (`rust-version`), as the library crates already did, so `cargo install sqeel`
+  on an older toolchain fails up front.
 
 ### Removed
 
@@ -60,6 +81,8 @@ patch bumps.
 
 ### Fixed
 
+- The `sqeel` crate on crates.io ships the MIT license text (`LICENSE`), which
+  its package left out.
 - The Alpine `.apk` is built by the shared `alpine-apk` action in a pinned
   Alpine image, where it ran abuild on an unpinned `alpine:latest` whose abuild
   3.18 moved its signing keys and packages. It installs the same files as before

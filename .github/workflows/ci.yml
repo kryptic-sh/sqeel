@@ -16,14 +16,6 @@ env:
   # once setup-zig migrates to node24 (or June 2026, when GH flips
   # the default).
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
-  # The packages' metadata, for the Alpine, AUR, Homebrew and Scoop jobs and
-  # their rehearsals. Single-line scalars (a folded one would end in a
-  # newline), quoted where a ": " needs it.
-  APK_DESCRIPTION: Modal SQL workbench for the terminal
-  APK_URL: https://sqeel.kryptic.sh/
-  APK_LICENSE: MIT
-  # The AUR package's description, longer than the Alpine one.
-  AUR_DESCRIPTION: 'Vim-modal SQL client: TUI front-end for sqlx-backed connections with LSP-aware editing. (binary release)'
 
 # A superseded run is cancelled only where that is safe. Each pull request has
 # one group and pushes to a branch share another, so a newer push cancels the
@@ -101,7 +93,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: kryptic-sh/actions/machete@db415710c9b71ae6232411e1f7bdc665f568bb4c # v0.7.0
+      - uses: kryptic-sh/actions/machete@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
 
   # A bad tag must fail before anything is public, and `github-release`
   # makes the release public. On a v* ref this checks the tag against
@@ -125,15 +117,13 @@ jobs:
           TAG: ${{ github.ref_name }}
         shell: bash
         run: |
-          # The workspace version, which `sqeel` inherits: the root manifest
-          # has no [package], so its first `version` line is [workspace.package]'s.
-          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name=="sqeel") | .version')
           if [ "v$version" != "$TAG" ]; then
-            echo "::error::tag $TAG does not match workspace.package version v$version"
+            echo "::error::tag $TAG does not match sqeel's Cargo.toml version v$version"
             exit 1
           fi
       - if: startsWith(github.ref, 'refs/tags/v')
-        uses: kryptic-sh/actions/github-release@db415710c9b71ae6232411e1f7bdc665f568bb4c # v0.7.0
+        uses: kryptic-sh/actions/github-release@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
         with:
           dry-run: "true"
 
@@ -308,13 +298,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: kryptic-sh/actions/alpine-apk@db415710c9b71ae6232411e1f7bdc665f568bb4c # v0.7.0
+      # For Cargo.toml, which the package's metadata comes from.
+      - uses: actions/checkout@v7
         with:
-          description: ${{ env.APK_DESCRIPTION }}
-          url: ${{ env.APK_URL }}
-          license: ${{ env.APK_LICENSE }}
-          completions: "true"
-          man: "true"
+          persist-credentials: false
+      - uses: kryptic-sh/actions/alpine-apk@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
 
   # The AUR, Homebrew and Scoop jobs, by the shared aur-bin, brew-tap and
   # scoop-bucket actions. They read the release's .sha256 files and push over
@@ -339,20 +327,15 @@ jobs:
     permissions:
       contents: read
     steps:
-      # For the LICENSE and .gitignore the AUR repository keeps.
+      # For Cargo.toml, which the package's metadata comes from, and the
+      # .gitignore the AUR repository keeps.
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: kryptic-sh/actions/aur-bin@db415710c9b71ae6232411e1f7bdc665f568bb4c # v0.7.0
+      - uses: kryptic-sh/actions/aur-bin@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
         with:
           ssh-key: ${{ secrets.AUR_SSH_KEY }}
-          description: ${{ env.AUR_DESCRIPTION }}
-          url: ${{ env.APK_URL }}
-          license: ${{ env.APK_LICENSE }}
-          depends: libxcb gcc-libs
-          completions: "true"
-          man: "true"
-          files: pkg/aur/LICENSE pkg/aur/.gitignore
+          files: pkg/aur/.gitignore
 
   brew-tap:
     name: Publish Homebrew formula
@@ -365,14 +348,13 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: kryptic-sh/actions/brew-tap@db415710c9b71ae6232411e1f7bdc665f568bb4c # v0.7.0
+      # For Cargo.toml, which the formula's metadata comes from.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: kryptic-sh/actions/brew-tap@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
         with:
           ssh-key: ${{ secrets.BREW_SSH_KEY }}
-          description: ${{ env.APK_DESCRIPTION }}
-          homepage: ${{ env.APK_URL }}
-          license: ${{ env.APK_LICENSE }}
-          completions: "true"
-          man: "true"
 
   scoop-bucket:
     name: Publish Scoop manifest
@@ -385,12 +367,13 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: kryptic-sh/actions/scoop-bucket@db415710c9b71ae6232411e1f7bdc665f568bb4c # v0.7.0
+      # For Cargo.toml, which the manifest's metadata and notes come from.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: kryptic-sh/actions/scoop-bucket@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
         with:
           ssh-key: ${{ secrets.SCOOP_SSH_KEY }}
-          description: ${{ env.APK_DESCRIPTION }}
-          homepage: ${{ env.APK_URL }}
-          license: ${{ env.APK_LICENSE }}
 
   # Release jobs run on a v* ref only. A workflow_dispatch from a v* tag runs
   # them too, which is a re-run of a release; from a branch they are skipped.
@@ -427,7 +410,7 @@ jobs:
       # crates-publish needs cargo 1.90 or later.
       - run: rustup update --no-self-update stable
 
-      - uses: kryptic-sh/actions/crates-publish@db415710c9b71ae6232411e1f7bdc665f568bb4c # v0.7.0
+      - uses: kryptic-sh/actions/crates-publish@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
         with:
           token: ${{ secrets.CARGO_REGISTRY_TOKEN }}
       # The action returns once the sparse index lists the version; this reads
@@ -471,7 +454,7 @@ jobs:
           pattern: sqeel-*
           merge-multiple: true
           path: dist
-      - uses: kryptic-sh/actions/github-release@db415710c9b71ae6232411e1f7bdc665f568bb4c # v0.7.0
+      - uses: kryptic-sh/actions/github-release@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
         with:
           files: dist/*
 
@@ -516,11 +499,11 @@ jobs:
           crate=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name=="sqeel") | .version')
           echo "tag=v$crate" >> "$GITHUB_OUTPUT"
           echo "version=$crate" >> "$GITHUB_OUTPUT"
-      - uses: kryptic-sh/actions/github-release@db415710c9b71ae6232411e1f7bdc665f568bb4c # v0.7.0
+      - uses: kryptic-sh/actions/github-release@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
         with:
           tag: ${{ steps.version.outputs.tag }}
           dry-run: "true"
-      - uses: kryptic-sh/actions/crates-publish@db415710c9b71ae6232411e1f7bdc665f568bb4c # v0.7.0
+      - uses: kryptic-sh/actions/crates-publish@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
         with:
           dry-run: "true"
       # A stand-in for the release's musl tarball: alpine-apk only installs
@@ -540,17 +523,12 @@ jobs:
           cp README.md LICENSE stub/
           tar -czf "sqeel-$TAG-x86_64-unknown-linux-musl.tar.gz" -C stub .
       - if: ${{ !contains(steps.version.outputs.version, '-') }}
-        uses: kryptic-sh/actions/alpine-apk@db415710c9b71ae6232411e1f7bdc665f568bb4c # v0.7.0
+        uses: kryptic-sh/actions/alpine-apk@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
         with:
           dry-run: "true"
           tarball: sqeel-${{ steps.version.outputs.tag }}-x86_64-unknown-linux-musl.tar.gz
           tag: ${{ steps.version.outputs.tag }}
           version: ${{ steps.version.outputs.version }}
-          description: ${{ env.APK_DESCRIPTION }}
-          url: ${{ env.APK_URL }}
-          license: ${{ env.APK_LICENSE }}
-          completions: "true"
-          man: "true"
       # The package channels' dry runs read the .sha256 files of the release
       # of the current version, so they run once that release exists: the
       # bump commit's own run, before its tag, skips them. A prerelease has no
@@ -580,35 +558,21 @@ jobs:
               ;;
           esac
       - if: steps.released.outputs.exists == 'true'
-        uses: kryptic-sh/actions/aur-bin@db415710c9b71ae6232411e1f7bdc665f568bb4c # v0.7.0
+        uses: kryptic-sh/actions/aur-bin@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
         with:
           dry-run: "true"
           tag: ${{ steps.version.outputs.tag }}
-          description: ${{ env.AUR_DESCRIPTION }}
-          url: ${{ env.APK_URL }}
-          license: ${{ env.APK_LICENSE }}
-          depends: libxcb gcc-libs
-          completions: "true"
-          man: "true"
-          files: pkg/aur/LICENSE pkg/aur/.gitignore
+          files: pkg/aur/.gitignore
       - if: steps.released.outputs.exists == 'true'
-        uses: kryptic-sh/actions/brew-tap@db415710c9b71ae6232411e1f7bdc665f568bb4c # v0.7.0
+        uses: kryptic-sh/actions/brew-tap@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
         with:
           dry-run: "true"
           tag: ${{ steps.version.outputs.tag }}
-          description: ${{ env.APK_DESCRIPTION }}
-          homepage: ${{ env.APK_URL }}
-          license: ${{ env.APK_LICENSE }}
-          completions: "true"
-          man: "true"
       - if: steps.released.outputs.exists == 'true'
-        uses: kryptic-sh/actions/scoop-bucket@db415710c9b71ae6232411e1f7bdc665f568bb4c # v0.7.0
+        uses: kryptic-sh/actions/scoop-bucket@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
         with:
           dry-run: "true"
           tag: ${{ steps.version.outputs.tag }}
-          description: ${{ env.APK_DESCRIPTION }}
-          homepage: ${{ env.APK_URL }}
-          license: ${{ env.APK_LICENSE }}
 
   # The workflow's verdict, the one check to require on a pull request: every
   # check job must succeed. A job skipped by design may be skipped: the
@@ -622,7 +586,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: kryptic-sh/actions/ci-verdict@db415710c9b71ae6232411e1f7bdc665f568bb4c # v0.7.0
+      - uses: kryptic-sh/actions/ci-verdict@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
         with:
           needs: ${{ toJSON(needs) }}
           allow-skipped: preflight build rehearse-release
