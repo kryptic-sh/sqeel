@@ -12,7 +12,7 @@ use super::harness::TerminalSession;
 fn startup_renders_sample_buffer() {
     let s = TerminalSession::spawn_sandbox();
     assert!(
-        s.wait_for_text("CREATE TABLE IF NOT EXISTS users", 5_000),
+        s.wait_for_text("CREATE TABLE IF NOT EXISTS users"),
         "sample buffer never rendered\n{}",
         s.screen_dump()
     );
@@ -24,13 +24,13 @@ fn startup_renders_sample_buffer() {
 fn insert_mode_typing_renders() {
     let mut s = TerminalSession::spawn_sandbox();
     assert!(
-        s.wait_for_text("CREATE TABLE", 5_000),
+        s.wait_for_text("CREATE TABLE"),
         "editor never rendered\n{}",
         s.screen_dump()
     );
     s.keys("ggO-- e2e marker line<Esc>");
     assert!(
-        s.wait_for_text("-- e2e marker line", 3_000),
+        s.wait_for_text("-- e2e marker line"),
         "typed text never rendered\n{}",
         s.screen_dump()
     );
@@ -43,19 +43,19 @@ fn insert_mode_typing_renders() {
 fn run_all_statements_renders_select_rows() {
     let mut s = TerminalSession::spawn_sandbox();
     assert!(
-        s.wait_for_text("CREATE TABLE", 5_000),
+        s.wait_for_text("CREATE TABLE"),
         "editor never rendered\n{}",
         s.screen_dump()
     );
     s.keys("<Space><Tab>");
     // The SELECT lands last; its grid shows the two seeded rows.
     assert!(
-        s.wait_for_text("alice@example.com", 10_000),
+        s.wait_for_text("alice@example.com"),
         "SELECT results never rendered\n{}",
         s.screen_dump()
     );
     assert!(
-        s.screen_contains("bob@example.com"),
+        s.wait_for_text("bob@example.com"),
         "second row missing from results grid\n{}",
         s.screen_dump()
     );
@@ -67,14 +67,14 @@ fn run_all_statements_renders_select_rows() {
 fn run_statement_under_cursor_via_search() {
     let mut s = TerminalSession::spawn_sandbox();
     assert!(
-        s.wait_for_text("CREATE TABLE", 5_000),
+        s.wait_for_text("CREATE TABLE"),
         "editor never rendered\n{}",
         s.screen_dump()
     );
     // Create the table + rows first so the SELECT has something to return.
     s.keys("<Space><Tab>");
     assert!(
-        s.wait_for_text("alice@example.com", 10_000),
+        s.wait_for_text("alice@example.com"),
         "seed run never produced results\n{}",
         s.screen_dump()
     );
@@ -82,7 +82,7 @@ fn run_statement_under_cursor_via_search() {
     s.keys("gg/SELECT<Enter>");
     s.keys("<Space><Enter>");
     assert!(
-        s.wait_for_text("bob@example.com", 10_000),
+        s.wait_for_text("bob@example.com"),
         "statement-under-cursor run never rendered\n{}",
         s.screen_dump()
     );
@@ -94,14 +94,14 @@ fn run_statement_under_cursor_via_search() {
 fn destructive_guard_prompts_and_confirms() {
     let mut s = TerminalSession::spawn_sandbox();
     assert!(
-        s.wait_for_text("CREATE TABLE", 5_000),
+        s.wait_for_text("CREATE TABLE"),
         "editor never rendered\n{}",
         s.screen_dump()
     );
     // Seed the table + rows first.
     s.keys("<Space><Tab>");
     assert!(
-        s.wait_for_text("alice@example.com", 10_000),
+        s.wait_for_text("alice@example.com"),
         "seed run never produced results\n{}",
         s.screen_dump()
     );
@@ -110,14 +110,14 @@ fn destructive_guard_prompts_and_confirms() {
     s.keys("DELETE FROM users;<Esc>");
     s.keys("<Space><CR>");
     assert!(
-        s.wait_for_text("Run DELETE without WHERE?", 5_000),
+        s.wait_for_text("Run DELETE without WHERE?"),
         "guard modal never appeared\n{}",
         s.screen_dump()
     );
     // `n` cancels: modal gone, nothing dispatched.
     s.keys("n");
     assert!(
-        !s.screen_contains("Run DELETE without WHERE?"),
+        s.wait_until(|s| !s.screen_contains("Run DELETE without WHERE?")),
         "guard modal still up after n\n{}",
         s.screen_dump()
     );
@@ -125,18 +125,25 @@ fn destructive_guard_prompts_and_confirms() {
     // follow-up SELECT renders an empty grid (no alice row).
     s.keys("<Space><CR>");
     assert!(
-        s.wait_for_text("Run DELETE without WHERE?", 5_000),
+        s.wait_for_text("Run DELETE without WHERE?"),
         "guard modal never re-appeared\n{}",
         s.screen_dump()
     );
     s.keys("y");
+    // A run is refused while another is in flight, so let the DELETE finish.
+    assert!(
+        s.wait_for_text("DELETE OK"),
+        "confirmed DELETE never finished\n{}",
+        s.screen_dump()
+    );
     s.keys("ggVGc");
     s.keys("SELECT * FROM users;<Esc>");
     s.keys("<Space><CR>");
     // The SELECT after the confirmed DELETE must come back empty: poll for
-    // the result tab rendering, then assert no user rows.
+    // the finished result's title (the query text alone is also in the
+    // editor), then assert no user rows.
     assert!(
-        s.wait_for_text("SELECT * FROM users", 10_000),
+        s.wait_for_text("Results (0 rows)"),
         "post-delete SELECT never rendered\n{}",
         s.screen_dump()
     );
@@ -154,7 +161,7 @@ fn destructive_guard_prompts_and_confirms() {
 fn w_path_exports_buffer_to_file() {
     let mut s = TerminalSession::spawn_sandbox();
     assert!(
-        s.wait_for_text("CREATE TABLE", 5_000),
+        s.wait_for_text("CREATE TABLE"),
         "editor never rendered\n{}",
         s.screen_dump()
     );
@@ -162,7 +169,7 @@ fn w_path_exports_buffer_to_file() {
     let _ = std::fs::remove_file(&out);
     s.keys(&format!(":w {}<Enter>", out.display()));
     assert!(
-        s.wait_for_text("Written", 5_000),
+        s.wait_for_text("Written"),
         "export toast never appeared\n{}",
         s.screen_dump()
     );
@@ -188,14 +195,14 @@ fn w_path_exports_buffer_to_file() {
 fn export_csv_writes_owner_only_file() {
     let mut s = TerminalSession::spawn_sandbox();
     assert!(
-        s.wait_for_text("CREATE TABLE", 5_000),
+        s.wait_for_text("CREATE TABLE"),
         "editor never rendered\n{}",
         s.screen_dump()
     );
     // Run the seeded buffer so the results pane holds a QueryResult.
     s.keys("<Space><Tab>");
     assert!(
-        s.wait_for_text("alice@example.com", 10_000),
+        s.wait_for_text("alice@example.com"),
         "seed run never produced results\n{}",
         s.screen_dump()
     );
@@ -203,7 +210,7 @@ fn export_csv_writes_owner_only_file() {
     let _ = std::fs::remove_file(&out);
     s.keys(&format!(":export csv {}<Enter>", out.display()));
     assert!(
-        s.wait_for_text("Exported", 5_000),
+        s.wait_for_text("Exported"),
         "export toast never appeared\n{}",
         s.screen_dump()
     );
@@ -229,25 +236,33 @@ fn export_csv_writes_owner_only_file() {
 fn ctrl_c_cancels_running_query() {
     let mut s = TerminalSession::spawn_sandbox();
     assert!(
-        s.wait_for_text("CREATE TABLE", 5_000),
+        s.wait_for_text("CREATE TABLE"),
         "editor never rendered\n{}",
         s.screen_dump()
     );
     s.keys("ggVGc");
     s.keys("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) SELECT count(*) FROM c;<Esc>");
     s.keys("<Space><CR>");
-    // The query is running (loading tab up); cancel it.
+    assert!(
+        s.wait_for_text("Running query"),
+        "query never started\n{}",
+        s.screen_dump()
+    );
+    // The loading tab is up; give the executor a beat to pick the query up
+    // (it clears any earlier cancel when it does), then cancel.
     std::thread::sleep(std::time::Duration::from_millis(300));
     s.keys("<C-c>");
+    // The results pane's text: the toast says only "Query cancelled", and
+    // shows as soon as Ctrl-C is pressed, whether or not the query stops.
     assert!(
-        s.wait_for_text("Query cancelled", 5_000),
+        s.wait_for_text("Query cancelled (Ctrl-C)"),
         "cancel never surfaced\n{}",
         s.screen_dump()
     );
     // The event loop must still be alive: typing renders.
     s.keys("ggO-- still alive<Esc>");
     assert!(
-        s.wait_for_text("-- still alive", 3_000),
+        s.wait_for_text("-- still alive"),
         "UI wedged after cancel\n{}",
         s.screen_dump()
     );
@@ -261,7 +276,7 @@ fn ctrl_c_cancels_running_query() {
 fn run_while_query_in_flight_is_blocked() {
     let mut s = TerminalSession::spawn_sandbox();
     assert!(
-        s.wait_for_text("CREATE TABLE", 5_000),
+        s.wait_for_text("CREATE TABLE"),
         "editor never rendered\n{}",
         s.screen_dump()
     );
@@ -269,21 +284,27 @@ fn run_while_query_in_flight_is_blocked() {
     s.keys("ggVGc");
     s.keys("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) SELECT count(*) FROM c;<Esc>");
     s.keys("<Space><CR>");
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(
+        s.wait_for_text("Running query"),
+        "query never started\n{}",
+        s.screen_dump()
+    );
     // A second run must be refused with a toast — not a new dispatch that
     // would dismiss the first run's tab.
     s.keys("ggVGc");
     s.keys("SELECT 1;<Esc>");
     s.keys("<Space><CR>");
     assert!(
-        s.wait_for_text("Query already running", 5_000),
+        s.wait_for_text("Query already running"),
         "in-flight gate never fired\n{}",
         s.screen_dump()
     );
     // Cancel so the test terminates.
     s.keys("<C-c>");
+    // The results pane's text: the toast says only "Query cancelled", and
+    // shows as soon as Ctrl-C is pressed, whether or not the query stops.
     assert!(
-        s.wait_for_text("Query cancelled", 5_000),
+        s.wait_for_text("Query cancelled (Ctrl-C)"),
         "cancel never surfaced\n{}",
         s.screen_dump()
     );
@@ -296,14 +317,14 @@ fn run_while_query_in_flight_is_blocked() {
 fn destructive_guard_covers_run_all_batch() {
     let mut s = TerminalSession::spawn_sandbox();
     assert!(
-        s.wait_for_text("CREATE TABLE", 5_000),
+        s.wait_for_text("CREATE TABLE"),
         "editor never rendered\n{}",
         s.screen_dump()
     );
     // Seed the table + two rows.
     s.keys("<Space><Tab>");
     assert!(
-        s.wait_for_text("alice@example.com", 10_000),
+        s.wait_for_text("alice@example.com"),
         "seed run never produced results\n{}",
         s.screen_dump()
     );
@@ -312,7 +333,7 @@ fn destructive_guard_covers_run_all_batch() {
     s.keys("INSERT INTO users (email, display_name) VALUES ('carol@example.com', 'Carol'); DELETE FROM users;<Esc>");
     s.keys("<Space><Tab>");
     assert!(
-        s.wait_for_text("Run DELETE without WHERE?", 5_000),
+        s.wait_for_text("Run DELETE without WHERE?"),
         "batch guard modal never appeared\n{}",
         s.screen_dump()
     );
@@ -322,8 +343,15 @@ fn destructive_guard_covers_run_all_batch() {
     s.keys("ggVGc");
     s.keys("SELECT email FROM users ORDER BY id;<Esc>");
     s.keys("<Space><CR>");
+    // The seed run's grid also shows alice, so wait for this run's own title
+    // (a single result tab) before reading rows.
     assert!(
-        s.wait_for_text("alice@example.com", 10_000),
+        s.wait_for_text("Results (2 rows)"),
+        "verify SELECT never returned the two seeded rows\n{}",
+        s.screen_dump()
+    );
+    assert!(
+        s.wait_for_text("alice@example.com"),
         "verify SELECT never rendered\n{}",
         s.screen_dump()
     );
@@ -338,16 +366,22 @@ fn destructive_guard_covers_run_all_batch() {
     s.keys("INSERT INTO users (email, display_name) VALUES ('carol@example.com', 'Carol'); DELETE FROM users;<Esc>");
     s.keys("<Space><Tab>");
     assert!(
-        s.wait_for_text("Run DELETE without WHERE?", 5_000),
+        s.wait_for_text("Run DELETE without WHERE?"),
         "batch guard modal never re-appeared\n{}",
         s.screen_dump()
     );
     s.keys("y");
+    // A run is refused while another is in flight, so let the batch finish.
+    assert!(
+        s.wait_for_text("DELETE OK"),
+        "confirmed batch never finished\n{}",
+        s.screen_dump()
+    );
     s.keys("ggVGc");
     s.keys("SELECT count(*) AS remaining FROM users;<Esc>");
     s.keys("<Space><CR>");
     assert!(
-        s.wait_for_text("remaining", 10_000),
+        s.wait_for_text("Results (1 rows)"),
         "post-batch SELECT never rendered\n{}",
         s.screen_dump()
     );
@@ -365,14 +399,25 @@ fn destructive_guard_covers_run_all_batch() {
 fn set_wrap_renders_continuation_rows() {
     let mut s = TerminalSession::spawn_sandbox();
     assert!(
-        s.wait_for_text("CREATE TABLE", 5_000),
+        s.wait_for_text("CREATE TABLE"),
         "editor never rendered\n{}",
         s.screen_dump()
     );
     // One long line: the tail marker sits past the ~73-cell text width.
-    let filler = "x".repeat(80);
+    let line = format!("-- {} WRAPTAIL", "x".repeat(80));
     s.keys("ggVGc");
-    s.keys(&format!("-- {filler} WRAPTAIL<Esc>"));
+    s.keys(&format!("{line}<Esc>"));
+    // Until the whole line is typed the tail is missing for the wrong reason:
+    // wait for the status bar to put the Normal-mode cursor on its last char.
+    let line_end = format!(" 1:{}", line.len());
+    assert!(
+        s.wait_until(|s| {
+            let status = s.status_line();
+            status.contains("NORMAL") && status.ends_with(&line_end)
+        }),
+        "long line never fully typed\n{}",
+        s.screen_dump()
+    );
     assert!(
         !s.screen_contains("WRAPTAIL"),
         "tail visible before wrap — line too short?\n{}",
@@ -380,17 +425,17 @@ fn set_wrap_renders_continuation_rows() {
     );
     s.keys(":set wrap<Enter>");
     assert!(
-        s.wait_for_text("WRAPTAIL", 3_000),
+        s.wait_for_text("WRAPTAIL"),
         "continuation row never rendered after :set wrap\n{}",
         s.screen_dump()
     );
     // And back off again.
     s.keys(":set nowrap<Enter>");
-    let gone = (0..150).any(|_| {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        !s.screen_contains("WRAPTAIL")
-    });
-    assert!(gone, ":set nowrap didn't unwrap\n{}", s.screen_dump());
+    assert!(
+        s.wait_until(|s| !s.screen_contains("WRAPTAIL")),
+        ":set nowrap didn't unwrap\n{}",
+        s.screen_dump()
+    );
 }
 
 /// SQL NULLs must reach the results grid as the "NULL" sentinel (the
@@ -400,7 +445,7 @@ fn set_wrap_renders_continuation_rows() {
 fn null_cells_render_as_null_sentinel() {
     let mut s = TerminalSession::spawn_sandbox();
     assert!(
-        s.wait_for_text("CREATE TABLE", 5_000),
+        s.wait_for_text("CREATE TABLE"),
         "editor never rendered\n{}",
         s.screen_dump()
     );
@@ -408,7 +453,7 @@ fn null_cells_render_as_null_sentinel() {
     s.keys("SELECT NULL AS nothing, '' AS empty, 'x' AS text;<Esc>");
     s.keys("<Space><CR>");
     assert!(
-        s.wait_for_text("nothing", 10_000),
+        s.wait_for_text("nothing"),
         "result grid never rendered\n{}",
         s.screen_dump()
     );
@@ -426,14 +471,14 @@ fn null_cells_render_as_null_sentinel() {
 fn quit_exits_cleanly() {
     let mut s = TerminalSession::spawn_sandbox();
     assert!(
-        s.wait_for_text("CREATE TABLE", 5_000),
+        s.wait_for_text("CREATE TABLE"),
         "editor never rendered\n{}",
         s.screen_dump()
     );
     s.keys(":q!<Enter>");
     assert!(
-        s.wait_for_exit(5_000),
-        "process still running 5s after :q!\n{}",
+        s.wait_for_exit(),
+        "process still running after :q!\n{}",
         s.screen_dump()
     );
 }

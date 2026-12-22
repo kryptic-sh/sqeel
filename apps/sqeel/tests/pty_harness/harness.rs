@@ -9,28 +9,34 @@
 //!
 //! Never trust a fixed post-key settle for content assertions — poll with
 //! [`TerminalSession::wait_for_text`] until the expected content renders.
-//! The default settle after `keys()` is 200 ms (override `E2E_SETTLE_MS`);
-//! the initial spawn wait is 500 ms (override `E2E_SPAWN_MS`) — sqeel opens
-//! a SQLite connection and loads the sandbox session on startup, so it needs
-//! a beat longer than a bare editor.
+//! The default settle after `keys()` is 200 ms (override `E2E_SETTLE_MS`).
+//! Startup has no fixed wait: [`TerminalSession::spawn_sandbox`] polls until
+//! sqeel's first frame is fully on screen and its database is connected.
 
 use portable_pty::{Child, CommandBuilder, MasterPty, NativePtySystem, PtySize, PtySystem as _};
 use std::io::{Read as _, Write};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// Upper bound on every wait in the harness, startup included. A wait returns
+/// as soon as its condition holds, so only a failing test ever reaches this;
+/// it is generous so that a slow runner is not mistaken for a failure.
+const WAIT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Status-bar text for the seeded sandbox session: connection › tab.
+const SANDBOX_STATUS: &str = "sample › sample_users.sql";
+
+/// Title line of the startup LSP-install modal.
+const INSTALL_MODAL_TITLE: &str = "SQL LSP not found";
+
+/// Schema-pane title once the connection's database list has loaded.
+const SCHEMA_LOADED_TITLE: &str = "Explorer ✓";
 
 fn settle_ms() -> u64 {
     std::env::var("E2E_SETTLE_MS")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(200)
-}
-
-fn spawn_ms() -> u64 {
-    std::env::var("E2E_SPAWN_MS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(500)
 }
 
 /// An active sqeel session running under a real pty.
@@ -57,15 +63,20 @@ impl TerminalSession {
     /// buffer (CREATE TABLE users + INSERTs + SELECT), so the session lands on
     /// a working editor with a live database and no user config involved.
     ///
-    /// If `sqls` is missing on `$PATH` (always true in CI) sqeel opens a y/N
-    /// LSP-install modal on startup; this constructor dismisses it when
-    /// present so tests start from a plain editor either way.
+    /// Returns once the first frame is painted, no startup modal is open and
+    /// the database is connected; panics with a screen dump if that never
+    /// happens. If `sqls` is missing on `$PATH` sqeel opens a y/N LSP-install
+    /// modal on startup, which this dismisses, so tests start from a plain
+    /// editor with or without `sqls`.
     pub fn spawn_sandbox() -> Self {
         let mut s = Self::spawn_inner(24, 80);
-        s.dismiss_sqls_modal_if_present();
+        s.wait_for_first_frame();
+        s.dismiss_install_modal_if_present();
+        s.wait_for_connection();
         s
     }
 
+    /// Start the process and the pty reader. Does not wait for any output.
     fn spawn_inner(rows: u16, cols: u16) -> Self {
         let pty_system = NativePtySystem::default();
         let pair = pty_system
@@ -113,7 +124,7 @@ impl TerminalSession {
 
         let writer = pair.master.take_writer().expect("take pty writer");
 
-        let session = Self {
+        Self {
             master: pair.master,
             writer,
             child,
@@ -121,28 +132,52 @@ impl TerminalSession {
             rows,
             cols,
             cache_dir,
-        };
-
-        session.wait_ms(spawn_ms());
-        session
+        }
     }
 
-    /// Dismiss the startup "SQL LSP not found" y/N modal iff it rendered.
+    /// Wait until sqeel's first frame is completely on screen.
     ///
-    /// Deterministic in both environments: with `sqls` on `$PATH` (dev
-    /// machines) the modal never opens and nothing is sent; without it (CI)
-    /// the modal is up within the spawn wait and `n` closes it. Never send a
-    /// blind `n` — with no modal open it would insert into the buffer.
-    fn dismiss_sqls_modal_if_present(&mut self) {
-        // The modal paints synchronously with the first frame; a short poll
-        // covers slow CI first-frame timing.
-        for _ in 0..20 {
-            if self.screen_contains("SQL LSP not found") {
-                self.keys("n");
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(25));
+    /// A frame reaches the pty top to bottom in several writes, so the editor
+    /// text can be visible before the rows below it. The status bar is the
+    /// bottom row, drawn with or without `sqls`: once it shows, every row
+    /// above it has been painted too.
+    fn wait_for_first_frame(&self) {
+        self.wait_for_startup("first frame never painted", |s| {
+            s.status_line().contains(SANDBOX_STATUS)
+        });
+    }
+
+    /// Dismiss the startup LSP-install modal iff it is open.
+    ///
+    /// Call after [`Self::wait_for_first_frame`]: sqeel decides on the modal
+    /// before it draws anything, so the first frame shows whether it is open.
+    /// Never send a blind `n` — with no modal it would go to the editor.
+    fn dismiss_install_modal_if_present(&mut self) {
+        if !self.screen_contains(INSTALL_MODAL_TITLE) {
+            return;
         }
+        self.keys("n");
+        self.wait_for_startup("LSP-install modal still open after n", |s| {
+            !s.screen_contains(INSTALL_MODAL_TITLE)
+        });
+    }
+
+    /// Wait until the sandbox database is connected.
+    ///
+    /// sqeel connects in the background, so the first frame can be up while a
+    /// query would still be refused. It requests the schema pane's database
+    /// list only after the connect succeeded and the query channel is set, so
+    /// a loaded list means queries are accepted.
+    fn wait_for_connection(&self) {
+        self.wait_for_startup("sandbox database never connected", |s| {
+            s.screen_contains(SCHEMA_LOADED_TITLE)
+        });
+    }
+
+    /// [`Self::wait_until`] that panics with `failure` and a screen dump if
+    /// `done` never holds.
+    fn wait_for_startup(&self, failure: &str, done: impl Fn(&Self) -> bool) {
+        assert!(self.wait_until(done), "{failure}\n{}", self.screen_dump());
     }
 
     // ── Input ─────────────────────────────────────────────────────────────
@@ -184,56 +219,58 @@ impl TerminalSession {
 
     /// Rendered text of a 0-based screen row (trailing spaces stripped).
     pub fn line(&self, row: u16) -> String {
-        let screen = self.screen();
-        let mut s = String::new();
-        for col in 0..self.cols {
-            let cell = screen.cell(row, col);
-            let ch = cell.map(|c| c.contents()).unwrap_or("");
-            if ch.is_empty() {
-                s.push(' ');
-            } else {
-                s.push_str(ch);
-            }
-        }
-        s.trim_end().to_string()
+        row_text(&self.screen(), row, self.cols)
+    }
+
+    /// Rendered text of the status bar, the bottom screen row.
+    pub fn status_line(&self) -> String {
+        self.line(self.rows - 1)
     }
 
     /// True when any screen row currently contains `needle`.
     pub fn screen_contains(&self, needle: &str) -> bool {
-        (0..self.rows).any(|r| self.line(r).contains(needle))
+        // One snapshot for all rows: cloning the screen is the slow part.
+        let screen = self.screen();
+        (0..self.rows).any(|r| row_text(&screen, r, self.cols).contains(needle))
     }
 
-    /// Poll until any row contains `needle`, up to `timeout_ms` (20 ms
-    /// granularity). Returns `true` as soon as it appears. This is the
-    /// primary assertion primitive — content-poll, never fixed-settle.
-    pub fn wait_for_text(&self, needle: &str, timeout_ms: u64) -> bool {
-        let steps = (timeout_ms / 20).max(1);
-        for _ in 0..steps {
-            if self.screen_contains(needle) {
+    /// Poll until `done` holds, up to [`WAIT_TIMEOUT`] (20 ms granularity).
+    /// Returns `true` as soon as it does, `false` if it never did.
+    pub fn wait_until(&self, done: impl Fn(&Self) -> bool) -> bool {
+        let deadline = Instant::now() + WAIT_TIMEOUT;
+        while Instant::now() < deadline {
+            if done(self) {
                 return true;
             }
-            std::thread::sleep(Duration::from_millis(20));
+            self.wait_ms(20);
         }
-        self.screen_contains(needle)
+        done(self)
     }
 
-    /// Poll until the spawned process exits, up to `timeout_ms`. Returns
-    /// `true` on clean exit, `false` if it's still running at the deadline.
-    pub fn wait_for_exit(&mut self, timeout_ms: u64) -> bool {
-        let steps = (timeout_ms / 20).max(1);
-        for _ in 0..steps {
+    /// [`Self::wait_until`] any row contains `needle`. This is the primary
+    /// assertion primitive — content-poll, never fixed-settle.
+    pub fn wait_for_text(&self, needle: &str) -> bool {
+        self.wait_until(|s| s.screen_contains(needle))
+    }
+
+    /// Poll until the spawned process exits, up to [`WAIT_TIMEOUT`]. Returns
+    /// `true` once it has, `false` if it's still running at the deadline.
+    pub fn wait_for_exit(&mut self) -> bool {
+        let deadline = Instant::now() + WAIT_TIMEOUT;
+        while Instant::now() < deadline {
             if matches!(self.child.try_wait(), Ok(Some(_))) {
                 return true;
             }
-            std::thread::sleep(Duration::from_millis(20));
+            self.wait_ms(20);
         }
-        false
+        matches!(self.child.try_wait(), Ok(Some(_)))
     }
 
     /// Full screen dump for failure messages.
     pub fn screen_dump(&self) -> String {
+        let screen = self.screen();
         (0..self.rows)
-            .map(|r| format!("{r:2}| {}", self.line(r)))
+            .map(|r| format!("{r:2}| {}", row_text(&screen, r, self.cols)))
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -266,6 +303,21 @@ impl Drop for TerminalSession {
         }
         let _ = self.child.kill();
     }
+}
+
+/// Text of one row of a screen snapshot (trailing spaces stripped).
+fn row_text(screen: &vt100::Screen, row: u16, cols: u16) -> String {
+    let mut s = String::new();
+    for col in 0..cols {
+        let cell = screen.cell(row, col);
+        let ch = cell.map(|c| c.contents()).unwrap_or("");
+        if ch.is_empty() {
+            s.push(' ');
+        } else {
+            s.push_str(ch);
+        }
+    }
+    s.trim_end().to_string()
 }
 
 /// Split `bytes` into chunks so every standalone Esc (`0x1b` NOT followed
