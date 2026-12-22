@@ -3630,7 +3630,7 @@ dependencies = [
 
 [[package]]
 name = "sqeel"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3649,7 +3649,7 @@ dependencies = [
 
 [[package]]
 name = "sqeel-config"
-version = "0.4.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "dirs",
@@ -3665,7 +3665,7 @@ dependencies = [
 
 [[package]]
 name = "sqeel-core"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "bigdecimal",
@@ -3694,7 +3694,7 @@ dependencies = [
 
 [[package]]
 name = "sqeel-tui"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "crossterm",

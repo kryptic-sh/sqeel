@@ -6,12 +6,19 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Fixed
+## [0.8.0] - 2026-12-23
 
-- `AppState::push_history` now takes the connection the query ran on:
-  `push_history(&mut self, query: &str, connection: Option<String>)`. A query
-  that completes after a connection switch is filed under the connection that
-  ran it instead of the one active at completion time.
+### Changed
+
+- **Breaking:** the version moves from 0.6.0 to 0.8.0, shared with the rest of
+  the workspace. Public types now come from `hjkl-*` 0.43.4 (was 0.41.0) and
+  `tree-sitter` 0.27 (was 0.26).
+- **Breaking:** DuckDB 1.5.5 → 2.0.1, which changes the format of new database
+  files and some SQL behaviour.
+
+See the
+[workspace changelog](https://github.com/kryptic-sh/sqeel/blob/v0.8.0/CHANGELOG.md)
+for what else changed in this release.
 
 ## [0.6.0] - 2026-08-06
 
@@ -29,6 +36,13 @@ project adheres to [Semantic Versioning](https://semver.org/).
   `DbConnection::load_schema` (superseded by `load_schema_databases` + lazy
   `list_tables`), and
   `AppState::{set_table_columns, schema_identifier_names, schema_identifier_completions}`.
+
+### Fixed
+
+- `AppState::push_history` now takes the connection the query ran on:
+  `push_history(&mut self, query: &str, connection: Option<String>)`. A query
+  that completes after a connection switch is filed under the connection that
+  ran it instead of the one active at completion time.
 
 ## [0.4.13] - 2026-05-15
 
@@ -363,7 +377,9 @@ project adheres to [Semantic Versioning](https://semver.org/).
 - Standalone `LICENSE`, `.gitignore`, `deny.toml`, `rust-toolchain.toml`, and CI
   workflows at the repo root.
 
-[Unreleased]: https://github.com/kryptic-sh/sqeel-core/compare/v0.4.13...HEAD
+[Unreleased]: https://github.com/kryptic-sh/sqeel/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/kryptic-sh/sqeel/releases/tag/v0.8.0
+[0.6.0]: https://github.com/kryptic-sh/sqeel/releases/tag/v0.7.0
 [0.4.13]: https://github.com/kryptic-sh/sqeel-core/releases/tag/v0.4.13
 [0.4.12]: https://github.com/kryptic-sh/sqeel-core/releases/tag/v0.4.12
 [0.4.11]: https://github.com/kryptic-sh/sqeel-core/releases/tag/v0.4.11

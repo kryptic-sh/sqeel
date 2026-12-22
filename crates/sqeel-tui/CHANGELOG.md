@@ -6,6 +6,27 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-23
+
+### Changed
+
+- **Breaking:** the version moves from 0.6.0 to 0.8.0, shared with the rest of
+  the workspace. Public types, re-exports (`editor`, `Clipboard`) and trait
+  impls now use `hjkl-*` 0.43.4 (was 0.41.0).
+
+See the
+[workspace changelog](https://github.com/kryptic-sh/sqeel/blob/v0.8.0/CHANGELOG.md)
+for what else changed in this release.
+
+## [0.6.0] - 2026-08-06
+
+### Changed
+
+- Migrated the `hjkl-*` dependency stack from 0.33 to 0.41 (with `sqlx` 0.8 →
+  0.9 and `pulldown-cmark` 0.11 → 0.13). The `hjkl-*` deps are pinned `=0.41.0`
+  to stay on the API this crate was built against. Non-vim `keybindings` config
+  values now behave as `vim` (hjkl 0.41 dropped its non-vim disciplines).
+
 ### Fixed
 
 - LSP diagnostic underlines convert the server's UTF-16 columns to byte offsets
@@ -16,15 +37,6 @@ project adheres to [Semantic Versioning](https://semver.org/).
 - Runs are gated on `query_in_flight()`: a second run while one is in flight
   toasts "Query already running" instead of two overlapping runs aliasing
   result-tab index 0.
-
-## [0.6.0] - 2026-08-06
-
-### Changed
-
-- Migrated the `hjkl-*` dependency stack from 0.33 to 0.41 (with `sqlx` 0.8 →
-  0.9 and `pulldown-cmark` 0.11 → 0.13). The `hjkl-*` deps are pinned `=0.41.0`
-  to stay on the API this crate was built against. Non-vim `keybindings` config
-  values now behave as `vim` (hjkl 0.41 dropped its non-vim disciplines).
 
 ## [0.4.17] - 2026-05-15
 
@@ -463,7 +475,9 @@ project adheres to [Semantic Versioning](https://semver.org/).
 - Standalone `LICENSE`, `.gitignore`, `deny.toml`, `rust-toolchain.toml`, and CI
   workflows at the repo root.
 
-[Unreleased]: https://github.com/kryptic-sh/sqeel-tui/compare/v0.4.17...HEAD
+[Unreleased]: https://github.com/kryptic-sh/sqeel/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/kryptic-sh/sqeel/releases/tag/v0.8.0
+[0.6.0]: https://github.com/kryptic-sh/sqeel/releases/tag/v0.7.0
 [0.4.17]: https://github.com/kryptic-sh/sqeel-tui/releases/tag/v0.4.17
 [0.4.16]: https://github.com/kryptic-sh/sqeel-tui/releases/tag/v0.4.16
 [0.4.15]: https://github.com/kryptic-sh/sqeel-tui/releases/tag/v0.4.15

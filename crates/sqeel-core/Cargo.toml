@@ -3,7 +3,7 @@ name = "sqeel-core"
 description = "Core SQL engine for sqeel: sqlx-backed connection pool, tree-sitter SQL parser, LSP integration."
 keywords = ["sql", "tui", "client", "lsp", "vim"]
 categories = ["database", "command-line-utilities"]
-version = "0.6.0"
+version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -13,7 +13,7 @@ rust-version.workspace = true
 readme = "README.md"
 
 [dependencies]
-sqeel-config = { version = "0.4", path = "../sqeel-config" }
+sqeel-config = { version = "0.8", path = "../sqeel-config" }
 hjkl-engine = "=0.43.4"
 hjkl-bonsai = "=0.43.4"
 hjkl-config = "=0.43.4"

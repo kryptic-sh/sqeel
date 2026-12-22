@@ -8,135 +8,145 @@ patch bumps.
 
 ## [Unreleased]
 
-### Security
-
-- Updated `serde_json` 1.0.154 → 1.0.157, clearing RUSTSEC-2026-0649
-  (deserializing `RawValue` from a `Map` skipped JSON validation),
-  RUSTSEC-2026-0650 (parsing a `Value` from untrusted input could overflow the
-  stack) and RUSTSEC-2026-0659 (a `bool` map key could produce an invalid
-  (non-UTF-8) error string, which is undefined behaviour), and `url` 2.5.8 →
-  2.5.9, clearing RUSTSEC-2026-0592 (stack overflow in `Url::origin()` on nested
-  `blob:` URLs). The lockfile also moves `form_urlencoded` 1.2.2 → 1.2.3, which
-  `url` 2.5.9 requires. `serde`, `serde_core` and `serde_derive` 1.0.229 →
-  1.0.230 and `pin-project-lite` 0.2.17 → 0.2.19 replace yanked versions.
-  RUSTSEC-2026-0543 (chrono is unmaintained, no vulnerability) is ignored in
-  `deny.toml` because arrow, which duckdb (a default feature) depends on,
-  requires chrono unconditionally, so it cannot leave the dependency tree while
-  duckdb is enabled.
+## [0.8.0] - 2026-12-23
 
 ### Changed
 
-- **`--completions` and `--man` are listed in `sqeel --help` and the man page**,
-  and refuse any other argument, each other included, instead of silently
-  ignoring it. The AUR, Homebrew and Alpine packages still install the bash, zsh
-  and fish completions and the man page.
-- Updated the complete `hjkl-*` dependency stack from 0.41.0 to 0.43.4, still
-  pinned exactly, which brings hjkl's vim-compatibility fixes from 0.41.1
-  through 0.43.4 to the query editor (operators, motions, text objects and
-  folds; hjkl's changelog lists them). With it, `tree-sitter` 0.26 → 0.27
-  (`hjkl-bonsai` links it, and only one copy can be in the binary) and the SQL
-  grammar `tree-sitter-sequel` 0.3.2 → 0.3.11, the first release whose `cc`
-  build dependency can resolve beside `hjkl-bonsai`'s.
-- The GitHub release notes are the changelog's section for the tag, replacing
-  GitHub's generated notes, and every crate is published through the shared
-  `crates-publish` action. The release jobs now wait for every check job
-  (`linux`, `windows` and `macos`), and the AUR, Homebrew, Scoop and Alpine jobs
-  run only after the crates.io publish and the release notes succeed. A publish
-  that fails now leaves the GitHub release without notes until it is fixed,
-  since GitHub's generated notes are gone.
-- The AUR, Homebrew and Scoop publishes run through the shared `aur-bin`,
-  `brew-tap` and `scoop-bucket` actions, which check each rendered file against
-  the release's `.sha256` files (and `brew style` for the formula) before they
-  push. The packages install the same files as before, and
-  `pkg/aur/PKGBUILD-bin.in`, `pkg/homebrew/sqeel.rb.in` and
-  `pkg/scoop/sqeel.json.in` are gone, as the actions generate them. A prerelease
-  tag (`v1.2.3-rc1`) no longer publishes to the AUR, the tap or the bucket,
-  since makepkg rejects a hyphenated version and the stable tap and bucket
-  should not hold a prerelease.
-- The package description is now "Vim-modal SQL client for the terminal with
-  LSP-aware editing" on crates.io (`sqeel`), Homebrew, Scoop and Alpine, in
-  place of "Modal SQL workbench for the terminal" (and, on crates.io and the
-  AUR, a longer wording), and that text followed by " (binary release)" on the
-  AUR, all read from `Cargo.toml`. `sqeel --help` opens with the same text, in
-  place of "Fast vim-native SQL client".
-- The AUR, Homebrew, Scoop and Alpine packages name
-  <https://www.kryptic.sh/projects/sqeel/> as sqeel's homepage, in place of
-  <https://sqeel.kryptic.sh/>, and every crate on crates.io now lists it as its
-  homepage.
-- The AUR package's maintainer changed from
-  `kryptic.sh <hello at kryptic dot sh>` to `mxaddict <mxaddict@kryptic.sh>`,
-  and the AUR repository's `LICENSE` (the 0BSD license that Arch puts AUR
-  package sources under) now names `mxaddict <mxaddict@kryptic.sh>` as its
-  copyright holder in place of `kryptic.sh`; sqeel itself is still MIT.
-- The Scoop manifest tells you how to enable PowerShell completions: add
-  `sqeel --completions powershell | Out-String | Invoke-Expression` to your
-  `$PROFILE`.
-- The `sqeel` crate declares Rust 1.95 as its minimum supported version
-  (`rust-version`), as the library crates already did, so `cargo install sqeel`
-  on an older toolchain fails up front.
+- **Breaking: `duckdb:` connections run DuckDB 2.0.1** (0.7.1 ran 1.5.5).
+  - A database file sqeel creates now uses DuckDB 2.0's storage format, which
+    sqeel 0.7.1 and DuckDB 1.x cannot open. Existing files keep their format. If
+    an older reader must open a new file, create it with
+    `ATTACH 'shared.duckdb' AS compat (STORAGE_VERSION 'v1.5.5');`, putting the
+    reader's own DuckDB version there (sqeel 0.7.1 ran `v1.5.5`), and write to
+    it through `compat`.
+  - Some SQL behaves differently: `~` and `!~` match part of a string
+    (`'abc' ~ 'b'` is `true`), `x -> x + 1` lambdas are off (write
+    `lambda x : x + 1`), integer `//` and `%` by zero are errors, any error
+    inside `BEGIN` aborts the transaction until `ROLLBACK`, an untyped `NULL`
+    column is no longer `INTEGER`, and `X'…'` is a `BLOB`. DuckDB's
+    [migration guide](https://duckdb.org/docs/2.0/operations_manual/migration.html)
+    has the full list.
+  - Building sqeel from source needs a C++17 compiler.
+- **Breaking: a Postgres URL's `hostaddr` parameter and `PGHOSTADDR` now only
+  choose the address to connect to**, and the URL's host stays the name that TLS
+  `verify-full` checks. Two setups now reach a different server: an exported
+  `PGHOSTADDR` wins over the host in the URL (unset it to use the URL's host),
+  and a URL that names its server only through `hostaddr` connects to the local
+  Unix socket when there is one (put the address in the URL's host instead, as
+  in `postgres://user@10.0.0.5/db`).
+- **Breaking: `--completions` and `--man` refuse any other argument**, each
+  other included, where they silently ignored it. Both are now listed in
+  `sqeel --help` and the man page.
+- **Breaking for library users:** `sqeel-config` (was 0.4.0), `sqeel-core` and
+  `sqeel-tui` (both 0.6.0) are now 0.8.0, the same version as `sqeel`. Their
+  public signatures, re-exports and trait impls use `hjkl-*` 0.43.4 (was 0.41.0)
+  and `tree-sitter` 0.27 (was 0.26), so move the `sqeel-*` crates together with
+  your own `hjkl-*` pins and `tree-sitter`.
+- The query editor moves to hjkl 0.43.4, which brings vim-compatibility fixes to
+  operators, motions, text objects and folds, and:
+  - on Linux desktops, the clipboard thread no longer wakes the CPU about 20
+    times a second;
+  - on Windows, copy and paste survive another program holding the clipboard for
+    a moment, and a failed copy no longer empties it;
+  - on Windows, SQL syntax highlighting works, with git and the Visual Studio
+    Build Tools (C++ workload) installed to build the grammar.
+- The `sqeel` package description is now "Vim-modal SQL client for the terminal
+  with LSP-aware editing" on every channel, `sqeel --help` included, and the
+  packages and crates give <https://www.kryptic.sh/projects/sqeel/> as the
+  homepage, in place of <https://sqeel.kryptic.sh/>.
+- A prerelease tag (`v1.2.3-rc1`) publishes no AUR, Homebrew or Scoop package
+  and builds no Alpine `.apk`.
+- The GitHub release notes are this changelog's section for the version, in
+  place of GitHub's generated notes.
+- The AUR package's maintainer, and the copyright holder of the 0BSD license on
+  its package sources, is now `mxaddict <mxaddict@kryptic.sh>`; sqeel itself is
+  still MIT.
+- The Scoop package tells you how to enable PowerShell completions.
+- The `sqeel` crate declares Rust 1.95 as its minimum version, as the library
+  crates already did.
 
 ### Removed
 
-- Intel macOS (`x86_64-apple-darwin`) support: releases no longer ship the
-  `sqeel-vX.Y.Z-x86_64-apple-darwin.tar.gz` archive or its `.sha256`, and the
-  Homebrew formula (`brew install kryptic-sh/tap/sqeel`) installs on Apple
-  Silicon only. From the next release, macOS builds are Apple Silicon
-  (`aarch64-apple-darwin`) only.
+- **Breaking: Intel macOS (`x86_64-apple-darwin`) support.** From this release,
+  macOS builds are Apple Silicon only: there is no Intel archive, and the
+  Homebrew formula (`brew install kryptic-sh/tap/sqeel`) refuses Intel Macs. The
+  Intel archive of 0.7.1 stays on its release page, and
+  `cargo install sqeel --locked` builds from source, which CI does not test on
+  Intel.
 
 ### Fixed
 
-- The man page (`sqeel --man`, and the one the packages install) shows the
-  package description under DESCRIPTION, in place of the ASCII banner, which
-  `man` reflowed into garble.
-- The `sqeel` crate on crates.io ships the MIT license text (`LICENSE`), which
-  its package left out.
-- The Alpine `.apk` is built by the shared `alpine-apk` action in a pinned
-  Alpine image, where it ran abuild on an unpinned `alpine:latest` whose abuild
-  3.18 moved its signing keys and packages. It installs the same files as before
-  (`/usr/bin/sqeel`, the licence, the README, the bash, zsh and fish completions
-  and the man page). A prerelease tag (`v1.2.3-rc1`) does not build an `.apk`,
-  as an Alpine package version cannot hold a hyphen.
-- A `workflow_dispatch` run from a branch no longer uploads release assets or
-  publishes anything; the release jobs run only on a `v*` ref. A tag that does
-  not match the workspace version, or has no changelog section, now fails before
-  anything is public.
-- Security: `pulldown-cmark` 0.13.5 → 0.13.6 for RUSTSEC-2026-0433 (quadratic
-  parsing of nested image wikilinks under `ENABLE_WIKILINKS`). sqeel renders LSP
-  hover markdown with it.
+- A Postgres URL without a user name connects as your OS user, not as
+  `anonymous`.
+- Postgres `infinity`, `-infinity` and dates or timestamps too large to decode
+  show `?` instead of making the query panic, and a `24:00:00` time shows `?`
+  instead of `00:00:00`.
+- A Postgres query run again after its table changed no longer fails with
+  "cached plan must not change result type" (outside a transaction).
+- MySQL 9 `VECTOR` columns no longer fail the query; they show their raw bytes.
+- MySQL logins that switch authentication method now work with
+  `caching_sha2_password` full authentication and with an empty password.
+- IPv6 addresses work as the host in MySQL and Postgres URLs
+  (`postgres://user@[::1]:5432/db`).
+- On SQLite, `BEGIN`, `COMMIT` and other read-only statements report 0 rows
+  affected, not the previous write's count.
 - **A possible heap corruption in tree-sitter is gone.** `hjkl-bonsai` 0.41
-  switched tree-sitter's C allocator to mimalloc the first time a highlighter
-  was built, so a tree-sitter object sqeel had already created with libc's
-  allocator would later be freed through mimalloc. Since hjkl 0.42 the switch
-  only happens when the app asks for it, and sqeel does not, so tree-sitter uses
-  libc's allocator throughout.
-- Security: `tokio` 1.53.1 → 1.54.1 for RUSTSEC-2026-0386 (`AsyncFd::new` and
-  related constructors could violate I/O safety) and `ctutils` 0.4.2 → 0.4.6 for
-  RUSTSEC-2026-0385 (constant-time mask generation and `u128` comparisons that
-  could branch on secret values). `ctutils` comes in through `digest`, under
-  `sqlx-postgres`.
-- Security: `zip` 8 → 9 in `hjkl-anvil`, so `deny.toml` no longer ignores
-  RUSTSEC-2026-0367, -0368 and -0369 (`hjkl-anvil` never called the affected
-  `extract` functions).
-- Security: `rustls-webpki` 0.103.15 → 0.103.16 for RUSTSEC-2026-0382 and
-  `webpki-roots` 1.0.9 → 1.0.10 for RUSTSEC-2026-0381, which stop trusting
-  certificate paths through distrusted emSign intermediates and drop the emSign
-  ECC Root CA - G3. `webpki-roots` is `sqlx`'s root store for database TLS
-  connections.
-- **The Homebrew formula loads on Homebrew 7.** Homebrew now loads every formula
-  in a tap for each OS and architecture when it taps it, and this one only had
-  its URLs under `on_macos`, so `brew tap kryptic-sh/tap` failed with "invalid
-  syntax in tap" and no kryptic-sh tool could be installed. The URLs moved out
-  of `on_macos` and `depends_on :macos` keeps the formula macOS-only.
-- Security: `rustls` 0.23.45 → 0.23.46 for RUSTSEC-2026-0346 (`Debug` output of
-  client session values exposes TLS secrets), -0347 (buffered data sent to the
-  outer server after an ECH rejection), -0348 (brotli certificate decompression
-  allocates up to 1 GiB before authentication) and -0349 (an unauthenticated
-  ServerHello downgrades later connections to classical key exchange), reached
-  through `sqlx` database connections and `reqwest` in `hjkl-anvil`.
-- Security: `duckdb` 1.10505.0 → 1.10506.1, whose build script moves from `zip`
-  6 to `zip` 9, out of the `ZipArchive::extract` bugs in RUSTSEC-2026-0367,
-  -0368 and -0369 (SUID bits kept, symlinks escaping the destination,
-  permissions applied through symlinks).
+  switched tree-sitter's C allocator to mimalloc when the first highlighter was
+  built, so an object sqeel had already allocated could be freed by the wrong
+  allocator.
+- The man page shows the package description under DESCRIPTION, in place of the
+  ASCII banner, which `man` reflowed into garble.
+- The `sqeel` crate on crates.io ships the MIT license text.
+- The Homebrew formula loads on Homebrew 7, which refused the whole tap because
+  of it (the tap itself was already corrected on 2026-10-20).
+
+### Security
+
+- SQLite 3.51.3 → 3.54.1 for RUSTSEC-2026-0459: opening a crafted database file
+  with its `-wal` file could return uninitialized memory in query results.
+- A MySQL URL's `charset`, `collation` or `timezone` value could inject SQL into
+  the statement sent on connect; `sqlx` 0.9.1 quotes them.
+- A hostile MySQL server could make sqeel panic, or exhaust its memory, with
+  malformed packets (`sqlx` 0.9.1).
+- `serde_json` 1.0.157 for RUSTSEC-2026-0650: a crafted value in a MySQL `JSON`
+  or Postgres `json`/`jsonb` column could overflow the stack and abort sqeel.
+- `rustls-webpki` 0.103.17 and `webpki-roots` 1.0.12 for RUSTSEC-2026-0382 and
+  RUSTSEC-2026-0381: verified database TLS connections no longer trust the
+  distrusted emSign intermediates.
+
+### Known limitations
+
+- **sqeel does not save passwords in the OS keyring**, on any platform, in this
+  release or any since 0.4.17, although the connection form said it does.
+  - A password typed in the form's Password field is not saved or used, so a
+    server that needs it refuses the login. Moving a password there from the URL
+    loses it.
+  - A password in the URL is saved in plain text in
+    `~/.config/sqeel/conns/<name>.toml`, readable only by you on Linux and macOS
+    and with the folder's permissions on Windows.
+  - `:migrate-secrets` reports a failure and changes nothing.
+  - For Postgres, keep the password in `~/.pgpass`
+    (`%APPDATA%\postgresql\pgpass.conf` on Windows) and leave it out of the URL;
+    on Linux the file must be `chmod 600`, or it is ignored. Otherwise put it in
+    the URL, or pass the URL in `DATABASE_URL`.
+- **The TUI ignores a saved connection's TLS settings**: `Verify` and the CA and
+  client certificates apply only to `-e` runs. In the TUI, Postgres and MySQL
+  connections are encrypted when the server offers TLS, are unencrypted when it
+  does not, and do not verify the server's certificate.
+  - To verify it, put `sslmode=verify-full` (Postgres) or
+    `ssl-mode=VERIFY_IDENTITY` (MySQL) in the URL. For a private CA, add
+    `sslrootcert` or `ssl-ca`. A CA alone, or with `require` / `REQUIRED`,
+    verifies nothing. Client certificates are `sslcert` with `sslkey`, or
+    `ssl-cert` with `ssl-key`. For Postgres, `PGSSLMODE` works too, when the URL
+    has no `sslmode`.
+  - The `sqls` language server, when installed, opens its own connection and
+    gets no `[tls]` settings. For Postgres it gets the URL with its parameters.
+    **For MySQL it gets none of them and connects unencrypted**, whatever the
+    URL says; to prevent that, do not install `sqls`, or set `lsp_binary` to a
+    program that does not exist.
+  - In the form, `Full` with no certificate paths saves no TLS settings, so `-e`
+    does not verify the certificate then either, unless the URL or `PGSSLMODE`
+    asks for it.
 
 ## [0.7.1] - 2026-09-21
 
@@ -847,7 +857,8 @@ ratatui TUI + iced GUI from a shared `sqeel-core`.
 - Publish metadata added; `pre-hjkl-extraction` retained as a historical
   reference tag for the pre-split monorepo state.
 
-[Unreleased]: https://github.com/kryptic-sh/sqeel/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/kryptic-sh/sqeel/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/kryptic-sh/sqeel/releases/tag/v0.8.0
 [0.7.1]: https://github.com/kryptic-sh/sqeel/releases/tag/v0.7.1
 [0.7.0]: https://github.com/kryptic-sh/sqeel/releases/tag/v0.7.0
 [0.6.1]: https://github.com/kryptic-sh/sqeel/releases/tag/v0.6.1

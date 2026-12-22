@@ -6,6 +6,19 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-23
+
+### Changed
+
+- **Breaking:** the version moves from 0.4.0 to 0.8.0, shared with the rest of
+  the workspace, and `hjkl-config` to `=0.43.4`: `MainConfig` implements that
+  version's traits.
+- `dirs` 6 → 7, and the unused `hjkl-engine` dependency is gone.
+
+See the
+[workspace changelog](https://github.com/kryptic-sh/sqeel/blob/v0.8.0/CHANGELOG.md)
+for what else changed in this release.
+
 ## [0.4.0] - 2026-08-06
 
 ### Changed
@@ -130,7 +143,9 @@ project adheres to [Semantic Versioning](https://semver.org/).
   `hjkl_config::load_layered_from` and XDG path resolution via
   `hjkl_config::config_dir`. No defaults are ever written to disk.
 
-[Unreleased]: https://github.com/kryptic-sh/sqeel-config/compare/v0.2.8...HEAD
+[Unreleased]: https://github.com/kryptic-sh/sqeel/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/kryptic-sh/sqeel/releases/tag/v0.8.0
+[0.4.0]: https://github.com/kryptic-sh/sqeel/releases/tag/v0.7.0
 [0.2.8]: https://github.com/kryptic-sh/sqeel-config/releases/tag/v0.2.8
 [0.2.7]: https://github.com/kryptic-sh/sqeel-config/releases/tag/v0.2.7
 [0.2.6]: https://github.com/kryptic-sh/sqeel-config/releases/tag/v0.2.6

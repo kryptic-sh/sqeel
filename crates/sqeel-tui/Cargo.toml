@@ -3,7 +3,7 @@ name = "sqeel-tui"
 description = "Ratatui TUI front-end for sqeel: vim-modal SQL editing with hjkl bindings."
 keywords = ["sql", "tui", "vim", "ratatui", "client"]
 categories = ["command-line-interface", "database"]
-version = "0.6.0"
+version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -13,8 +13,8 @@ rust-version.workspace = true
 readme = "README.md"
 
 [dependencies]
-sqeel-config = { version = "0.4", path = "../sqeel-config" }
-sqeel-core = { version = "0.6", path = "../sqeel-core" }
+sqeel-config = { version = "0.8", path = "../sqeel-config" }
+sqeel-core = { version = "0.8", path = "../sqeel-core" }
 hjkl-splash = "=0.43.4"
 hjkl-engine = "=0.43.4"
 hjkl-engine-tui = "=0.43.4"
