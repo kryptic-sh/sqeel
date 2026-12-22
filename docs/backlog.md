@@ -35,21 +35,20 @@ whose inputs changed, judged from the PR's changed files. Not started.
   `pkg/alpine/APKBUILD.in`, and `crates-publish`'s dry run lists the same four
   crates in the old loop's order. The `crates-publish` problem of v0.3.0 (cargo
   packs the commit sha and `Cargo.lock` into every `.crate`, so a published
-  version never matched its checksum) is fixed since v0.4.0, and the workflow
-  now pins v0.6.4 by commit: a crate whose contents are unchanged is skipped
-  with a notice, and a changed-but-unbumped crate fails in a real run. In a dry
-  run it fails only on a release candidate, a commit where a crate already on
-  crates.io has no entry at this tree's version; otherwise (between cuts, or
-  with a crate never published) it only warns, and the unpublished crates are
-  not rehearsed while a published one has changed. **Owner's decision, not yet
-  done:** sqeel-config, sqeel-core and sqeel-tui move to
-  `version.workspace = true`, in the next release cut's bump commit and not
-  before. A version-only change between cuts makes `rehearse-release` fail on
-  `main`: the libraries become unpublished 0.7.1 (a release candidate), and the
-  published `sqeel` 0.7.1 then differs from its upload, since its `Cargo.toml`
-  requirements on them changed. In the cut the bump makes all four crates
-  unpublished versions, so it must publish all four (internal requirements move
-  to the new minor with it), and lands green.
+  version never matched its checksum) is fixed since v0.4.0: a crate whose
+  contents are unchanged is skipped with a notice, and a changed-but-unbumped
+  crate fails in a real run. In a dry run it fails only on a release candidate,
+  a commit where a crate already on crates.io has no entry at this tree's
+  version; otherwise (between cuts, or with a crate never published) it only
+  warns, and the unpublished crates are not rehearsed while a published one has
+  changed. **Owner's decision, not yet done:** sqeel-config, sqeel-core and
+  sqeel-tui move to `version.workspace = true`, in the next release cut's bump
+  commit and not before. A version-only change between cuts makes
+  `rehearse-release` fail on `main`: the libraries become unpublished 0.7.1 (a
+  release candidate), and the published `sqeel` 0.7.1 then differs from its
+  upload, since its `Cargo.toml` requirements on them changed. In the cut the
+  bump makes all four crates unpublished versions, so it must publish all four
+  (internal requirements move to the new minor with it), and lands green.
 - **Unverified until the next tag: the AUR, Homebrew and Scoop jobs now run on
   the shared actions.** `aur-bin`, `brew-tap` and `scoop-bucket` call the
   actions of the same names (generated mode, no templates), and only a tag run
@@ -61,10 +60,7 @@ whose inputs changed, judged from the PR's changed files. Not started.
   Scoop manifest's hash matched the Windows zip, `sqeel.exe` sits at the zip's
   root and runs, and the `autoupdate` URL resolved to the same zip. The org
   secret `SCOOP_SSH_KEY` is granted to this repo (the organization-secrets API
-  listed it), as it is for krypt, whose Scoop job publishes. The `deny` job
-  still runs `EmbarkStudios/cargo-deny-action@v2` rather than the shared
-  `cargo-deny` action, which pins cargo-deny 0.22.3: switch once `deny.toml` is
-  checked against that version.
+  listed it), as it is for krypt, whose Scoop job publishes.
 - **Move the package-channel SSH keys into the `release` environment (owner sets
   the secrets).** `aur-bin`, `brew-tap` and `scoop-bucket` run in the `release`
   environment and read `secrets.AUR_SSH_KEY`, `secrets.BREW_SSH_KEY` and
@@ -74,15 +70,59 @@ whose inputs changed, judged from the PR's changed files. Not started.
   three as `release` environment secrets; the workflow needs no change for the
   keys to resolve. The same change must drop the "an org secret today" wording
   from the comment above `aur-bin` in `.github/workflows/ci.yml`.
-- **Add a cargo-audit job to CI.** (2026-11-28.) The owner wants every
-  kryptic-sh repo we own to run both cargo-deny and cargo-audit in CI. This one
-  runs cargo-deny (`.github/workflows/ci.yml`) but has no cargo-audit job. lyr's
-  `.github/workflows/ci.yml` is the model: an `audit` job on `ubuntu-latest`
-  that installs `cargo-audit` with `taiki-e/install-action@v2` and runs plain
-  `cargo audit`, which fails only on vulnerabilities (unmaintained and yanked
-  crates are warnings). Related: cargo-deny went red here on 2026-11-23 on
-  RUSTSEC-2026-0543 (chrono unmaintained, no fix; jiff or time recommended). lyr
-  ignores that ID in `deny.toml` with a reason until it moves off chrono.
+- **Add cargo-audit to CI.** (2026-11-28.) The owner wants every kryptic-sh repo
+  we own to run both cargo-deny and cargo-audit in CI. This one runs cargo-deny
+  (the `linux` job in `.github/workflows/ci.yml`) but not cargo-audit: set
+  `audit: "true"` on that job's `rust-checks` step. cargo-audit fails only on
+  vulnerabilities (unmaintained and yanked crates are warnings) and does not
+  read `deny.toml`, so check first whether RUSTSEC-2026-0459, ignored there,
+  needs an ignore in `.cargo/audit.toml` too.
+- **The Linux release builds state no minimum glibc.** The `build` job asks
+  `cargo zigbuild` for glibc 2.28 (the `.2.28` suffix on both `-gnu` targets),
+  but `README.md` says nothing about it, so a user on an older system learns it
+  from a loader error. Not checked against a built binary.
+- **The crate `CONTRIBUTING.md` files predate the single workspace.** In
+  `crates/sqeel-{config,core,tui}`, the setup clones a per-crate repository, and
+  the release notes describe siblings taken from crates.io on a `"0.2"`
+  requirement; they are workspace members with path dependencies here. The
+  pre-push commands there are not affected.
+
+## The second backlog, `backlog.md`
+
+The repo root holds an older `backlog.md` beside this file. Fold what is still
+open into this one and delete it. Open there, going by its own work entries:
+
+- Perf 2026-08-10 finding 9 (`terminal.draw` runs under the state lock) and the
+  `tmux_navigate` process spawn per keystroke.
+- Unifying the `~/` expansion in `ex.rs` with `expand_tilde`, moving `TextInput`
+  into sqeel-core for the add-connection fields, and the repeated `from_value`
+  in `lsp.rs`: each needs a decision.
+- The "Hardening" lists of the Review and Audit passes: fragile by design, not
+  re-verified one by one.
+- Perf 2026-08-06 finding 8: single-line reads still copy the whole buffer
+  (`buffer_lines` in `crates/sqeel-tui/src/lib.rs`, for completions, `K` and
+  go-to-definition).
+- Part of Perf 2026-08-06 finding 4: `statement_ranges` in
+  `crates/sqeel-core/src/highlight.rs` still parses cold.
+
+Coverage gaps its passes recorded, to carry over too:
+
+- No live MySQL or Postgres server was exercised, and the `sqls` binary was
+  never run, so its position encoding and its publishing diagnostics on every
+  `didChange` are assumptions.
+- Not read: the colour tables in `theme.rs`, the bundled theme TOMLs, the
+  tree-sitter grammar fixtures and `crates/sqeel-core/src/config.toml`; the
+  `.github/` workflows were outside every pass.
+- Not audited inside dependencies: the hjkl-lsp wire protocol beyond its size
+  caps, hjkl-ex's command parsing, hjkl-anvil's installs and the render path of
+  the hjkl editor crates.
+- Not profiled: which of tree-sitter parsing, the block-range walk and the
+  newline scans dominates on large buffers, or how often mouse-move events
+  redraw.
+
+Its "tests that race under plain `cargo test`" section was fixed by 32b3cf8;
+drop it. Its "Cleared" lists (suspicions that were disproved) can stay in git
+history.
 
 ## Dependencies
 

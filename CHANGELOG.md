@@ -35,11 +35,11 @@ patch bumps.
   build dependency can resolve beside `hjkl-bonsai`'s.
 - The GitHub release notes are the changelog's section for the tag, replacing
   GitHub's generated notes, and every crate is published through the shared
-  `crates-publish` action. The release jobs now wait for every check job (`fmt`,
-  `clippy`, `test` and `deny`), and the AUR, Homebrew, Scoop and Alpine jobs run
-  only after the crates.io publish and the release notes succeed. A publish that
-  fails now leaves the GitHub release without notes until it is fixed, since
-  GitHub's generated notes are gone.
+  `crates-publish` action. The release jobs now wait for every check job
+  (`linux`, `windows` and `macos`), and the AUR, Homebrew, Scoop and Alpine jobs
+  run only after the crates.io publish and the release notes succeed. A publish
+  that fails now leaves the GitHub release without notes until it is fixed,
+  since GitHub's generated notes are gone.
 - The AUR, Homebrew and Scoop publishes run through the shared `aur-bin`,
   `brew-tap` and `scoop-bucket` actions, which check each rendered file against
   the release's `.sha256` files (and `brew style` for the formula) before they

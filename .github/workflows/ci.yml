@@ -35,65 +35,62 @@ concurrency:
     github.ref_type == 'branch') }}
 
 jobs:
-  fmt:
-    name: rustfmt
+  # The checks are one job per OS, because macOS runners are scarce and a job
+  # per check queues for one each time. `rust-checks` runs clippy, the build,
+  # the tests (with the settings in `.config/nextest.toml`) and the doc tests;
+  # the example build after it runs even when one of those failed. Rustfmt,
+  # cargo-machete and cargo-deny give the same verdict on every OS, so only
+  # this job runs them.
+  linux:
+    name: Linux (fmt, clippy, tests, machete, deny)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - id: checks
+        uses: kryptic-sh/actions/rust-checks@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
         with:
-          components: rustfmt
-          cache: false
-      - run: cargo fmt --all --check
-
-  clippy:
-    name: clippy
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
-        with:
-          components: clippy
-          cache: false
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy --all-targets --all-features -- -D warnings
-
-  test:
-    name: test ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
-        with:
-          cache: false
-      - uses: Swatinem/rust-cache@v2
-      - uses: taiki-e/install-action@nextest
-      - run: cargo nextest run --workspace --all-features --no-fail-fast
-      - run: cargo test --workspace --doc --all-features
-      - name: Build examples
+          all-features: "true"
+          extra-clippy-args: --all-features
+          nextest-args: --no-fail-fast
+          cache-on-failure: "false"
+          fmt: "true"
+          machete: "true"
+          deny: "true"
+      # `--examples` builds nothing until an example lands.
+      - &examples
+        name: Build examples
+        if: ${{ !cancelled() && steps.checks.outputs.setup-ok == 'true' }}
         run: cargo build --workspace --examples --all-features
-        # `--examples` is a no-op until examples land; harmless before then.
 
-  deny:
-    name: cargo-deny
-    runs-on: ubuntu-latest
+  # The `linux` job's checks that depend on the OS.
+  windows:
+    name: Windows (clippy, tests)
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      - id: checks
+        uses: kryptic-sh/actions/rust-checks@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
         with:
-          command: check
-          arguments: --all-features
+          all-features: "true"
+          extra-clippy-args: --all-features
+          nextest-args: --no-fail-fast
+          cache-on-failure: "false"
+      - *examples
 
-  machete:
-    name: cargo-machete (unused deps)
-    runs-on: ubuntu-latest
+  # The `linux` job's checks that depend on the OS.
+  macos:
+    name: macOS (clippy, tests)
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: kryptic-sh/actions/machete@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
+      - id: checks
+        uses: kryptic-sh/actions/rust-checks@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
+        with:
+          all-features: "true"
+          extra-clippy-args: --all-features
+          nextest-args: --no-fail-fast
+          cache-on-failure: "false"
+      - *examples
 
   # A bad tag must fail before anything is public, and `github-release`
   # makes the release public. On a v* ref this checks the tag against
@@ -132,7 +129,7 @@ jobs:
     # Every check job gates it, because the release is created from its
     # archives: one red check skips the build and everything after it. So
     # does the preflight, which runs the tag and changelog checks first.
-    needs: [fmt, clippy, test, deny, machete, preflight]
+    needs: [linux, windows, macos, preflight]
     # Dry-run gate (#59): build the cross-platform binary matrix on every
     # push to main, every v* tag and every manual run, so packaging bugs
     # surface before a tag is cut. PRs are excluded to keep branch CI lean.
@@ -212,8 +209,8 @@ jobs:
         with:
           tool: cargo-zigbuild
 
-      # fmt + clippy run in the jobs above on every PR/push; tagged releases
-      # follow merged commits so re-running them here is redundant
+      # fmt + clippy run in the check jobs above on every PR/push; tagged
+      # releases follow merged commits so re-running them here is redundant
       # (and clippy --target X needs cross C linkers we don't ship).
 
       - name: Build binary (zigbuild)
@@ -386,7 +383,7 @@ jobs:
   # `release` environment; alpine and github-release use only the job token.
   publish-crates:
     name: Publish to crates.io
-    needs: [fmt, clippy, test, deny, machete, build]
+    needs: [linux, windows, macos, build]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -474,7 +471,7 @@ jobs:
   rehearse-release:
     name: Rehearse the release (dry run; publishes on v* tags)
     if: github.ref == 'refs/heads/main'
-    needs: [fmt, clippy, test, deny, machete]
+    needs: [linux, windows, macos]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -581,7 +578,7 @@ jobs:
   # github-release and the package channels) are not in `needs`.
   ci-result:
     name: CI result
-    needs: [fmt, clippy, test, deny, machete, preflight, build, rehearse-release]
+    needs: [linux, windows, macos, preflight, build, rehearse-release]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
