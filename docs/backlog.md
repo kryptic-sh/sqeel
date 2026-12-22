@@ -134,6 +134,21 @@ whose inputs changed, judged from the PR's changed files. Not started.
   moving to `sqlite-unbundled`, which links the system SQLite and changes what
   the release binaries need at run time.
 
+## Terminal tests that prove less than they say
+
+Found while fixing the pty harness (2026-12-22), in
+`apps/sqeel/tests/pty_harness/smoke.rs`. Each needs a string that only the
+result being tested puts on screen, such as `Results (N rows)`, which the
+renderer uses for a single result tab.
+
+- `null_cells_render_as_null_sentinel` waits for `nothing` and checks for
+  `NULL`. Both are in the SQL it typed, so it passes with no grid drawn.
+- `run_statement_under_cursor_via_search` waits for `bob@example.com`, which the
+  seed run before it already shows, so it passes if the second run never starts.
+- `destructive_guard_covers_run_all_batch` ends by counting the remaining rows
+  but never checks that the count is 0. Its `DELETE OK` check is the only sign
+  that the DELETE ran.
+
 ## Considered and declined
 
 - **Calling `hjkl_bonsai::install_mimalloc_allocator`.** hjkl's own `main` calls
