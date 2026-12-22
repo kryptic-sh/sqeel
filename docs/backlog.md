@@ -75,8 +75,7 @@ whose inputs changed, judged from the PR's changed files. Not started.
   (the `linux` job in `.github/workflows/ci.yml`) but not cargo-audit: set
   `audit: "true"` on that job's `rust-checks` step. cargo-audit fails only on
   vulnerabilities (unmaintained and yanked crates are warnings) and does not
-  read `deny.toml`, so check first whether RUSTSEC-2026-0459, ignored there,
-  needs an ignore in `.cargo/audit.toml` too.
+  read `deny.toml`.
 - **The Linux release builds state no minimum glibc.** The `build` job asks
   `cargo zigbuild` for glibc 2.28 (the `.2.28` suffix on both `-gnu` targets),
   but `README.md` says nothing about it, so a user on an older system learns it
@@ -152,18 +151,6 @@ history.
   side moves its requirement again, the workspace stops resolving with "failed
   to select a version for `cc`". `cargo tree -i cc --target all` shows both
   requirements.
-
-- **`deny.toml` ignores RUSTSEC-2026-0459 (bundled SQLite before 3.54.0).**
-  SQLite can return uninitialized page-cache memory for a database opened beside
-  a crafted `-wal` file whose page size differs. sqeel bundles SQLite through
-  `sqlx`'s `sqlite` feature (`sqlite-bundled`) and opens database files the user
-  names, so the advisory does apply when a file came from someone untrusted. The
-  fix is `libsqlite3-sys` 0.39, but `sqlx-sqlite` 0.9.0, the latest `sqlx`
-  (checked 2026-11-17), requires `>=0.30.1, <0.38.0`, so nothing resolves to it.
-  Drop the ignore when a `sqlx` release accepts 0.39
-  (`cargo tree -i libsqlite3-sys --all-features` then shows 0.39). Not taken:
-  moving to `sqlite-unbundled`, which links the system SQLite and changes what
-  the release binaries need at run time.
 
 ## Terminal tests that prove less than they say
 
