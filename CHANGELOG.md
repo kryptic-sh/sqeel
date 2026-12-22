@@ -26,6 +26,10 @@ patch bumps.
 
 ### Changed
 
+- **`--completions` and `--man` are listed in `sqeel --help` and the man page**,
+  and refuse any other argument, each other included, instead of silently
+  ignoring it. The AUR, Homebrew and Alpine packages still install the bash, zsh
+  and fish completions and the man page.
 - Updated the complete `hjkl-*` dependency stack from 0.41.0 to 0.43.4, still
   pinned exactly, which brings hjkl's vim-compatibility fixes from 0.41.1
   through 0.43.4 to the query editor (operators, motions, text objects and
@@ -81,6 +85,9 @@ patch bumps.
 
 ### Fixed
 
+- The man page (`sqeel --man`, and the one the packages install) shows the
+  package description under DESCRIPTION, in place of the ASCII banner, which
+  `man` reflowed into garble.
 - The `sqeel` crate on crates.io ships the MIT license text (`LICENSE`), which
   its package left out.
 - The Alpine `.apk` is built by the shared `alpine-apk` action in a pinned

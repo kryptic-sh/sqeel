@@ -181,7 +181,7 @@ fn error_stops_remaining_statements() {
 
 #[test]
 fn completions_flag_emits_shell_script() {
-    for shell in ["bash", "zsh", "fish", "nushell"] {
+    for shell in ["bash", "zsh", "fish", "powershell", "elvish", "nushell"] {
         let out = sqeel()
             .args(["--completions", shell])
             .output()
@@ -200,6 +200,8 @@ fn man_flag_emits_troff() {
     let out = sqeel().arg("--man").output().expect("spawn sqeel");
     assert!(out.status.success());
     let stdout = String::from_utf8_lossy(&out.stdout);
+    // A roff request first: nothing else may reach stdout ahead of the page.
+    assert!(stdout.starts_with('.'), "not a roff page:\n{stdout}");
     assert!(
         stdout.contains(".TH sqeel 1"),
         "man output missing .TH header:\n{}",
@@ -208,6 +210,23 @@ fn man_flag_emits_troff() {
     assert!(
         stdout.contains("headless") || stdout.contains("execute"),
         "man output missing option docs"
+    );
+    // clap_mangen leaves hidden flags out, and these two are listed.
+    for flag in [r"\-\-completions", r"\-\-man"] {
+        assert!(stdout.contains(flag), "man page missing {flag}:\n{stdout}");
+    }
+    // roff would reflow the `--help` banner into garble.
+    assert!(!stdout.contains('█'), "banner in the man page:\n{stdout}");
+    // NAME holds the sentence too, so look in DESCRIPTION itself.
+    let description = stdout
+        .split(".SH DESCRIPTION")
+        .nth(1)
+        .and_then(|rest| rest.split(".SH ").next())
+        .expect("no DESCRIPTION section");
+    let about = env!("CARGO_PKG_DESCRIPTION").replace('-', r"\-");
+    assert!(
+        description.contains(&about),
+        "DESCRIPTION missing the about sentence:\n{description}"
     );
 }
 

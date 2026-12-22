@@ -1,2 +1,4 @@
 /target
+# Completions and man page generated for the release's archive.
+/pkgext
 !Cargo.lock

@@ -203,12 +203,12 @@ struct Args {
     #[arg(long, value_enum, default_value_t = OutputFormat::Table, requires = "execute")]
     format: OutputFormat,
 
-    /// Print shell completions to stdout and exit (packaging helper).
-    #[arg(long, value_enum, value_name = "SHELL", hide = true)]
+    /// Print shell completions to stdout and exit.
+    #[arg(long, value_enum, value_name = "SHELL", exclusive = true)]
     completions: Option<CompletionShell>,
 
-    /// Print the man page (troff) to stdout and exit (packaging helper).
-    #[arg(long, hide = true)]
+    /// Print the man page (troff) to stdout and exit.
+    #[arg(long, exclusive = true)]
     man: bool,
 }
 
@@ -265,7 +265,9 @@ fn main() -> anyhow::Result<()> {
     }
     if args.man {
         use clap::CommandFactory;
-        clap_mangen::Man::new(Args::command()).render(&mut std::io::stdout())?;
+        // Without `long_about`: roff fills the lines of its banner into one
+        // another, so the page takes the one-line description instead.
+        clap_mangen::Man::new(Args::command().long_about(None)).render(&mut std::io::stdout())?;
         return Ok(());
     }
     let sandbox_root: Option<PathBuf> = if args.sandbox {
@@ -1436,6 +1438,26 @@ mod cli_tests {
             help.contains(env!("CARGO_PKG_VERSION")),
             "long_help missing CARGO_PKG_VERSION; got:\n{help}"
         );
+    }
+
+    /// `--completions` and `--man` print and exit, so anything beside them
+    /// would be silently ignored.
+    #[test]
+    fn completions_and_man_take_no_other_argument() {
+        for args in [
+            &["sqeel", "--completions", "bash", "--man"][..],
+            &["sqeel", "--man", "--sandbox"],
+            &["sqeel", "--completions", "bash", "--url", "sqlite://x.db"],
+        ] {
+            let Err(err) = Args::try_parse_from(args) else {
+                panic!("{args:?} was accepted");
+            };
+            assert_eq!(
+                err.kind(),
+                clap::error::ErrorKind::ArgumentConflict,
+                "{args:?}"
+            );
+        }
     }
 
     #[test]
