@@ -163,8 +163,9 @@ Open items below are deliberate fragility, not defects.
 
 - No size limits on session.toml / result JSON reads — unbounded allocation on
   planted huge files (same-user DoS).
-- `duckdb:///abs/path` resolves to a _relative_ path (leading slashes all
-  trimmed, db.rs:240-241); single-slash form works.
+- `duckdb:/abs/path` and `duckdb:///abs/path` resolve to a _relative_ path:
+  `DbConnection::connect` in `db.rs` trims every leading slash, so no `duckdb:`
+  URL can name an absolute Unix path.
 - Main TUI connection ignores the saved connection's TLS block —
   `DbConnection::connect(url, None)` (sqeel.rs:847) skips CA/mTLS/verify
   settings from `conns/*.toml` in the TUI path (they apply in `-e`).
@@ -461,8 +462,8 @@ Hardening / Coverage records below remain as written.
 - `save_connection` with `password=None`/empty cannot clear a stale keyring
   entry (`sqeel-config lib.rs:380-405`) — the old credential is spliced back
   into a URL the user edited to point at a different host.
-- `duckdb:///abs/path` resolves to a _relative_ path — leading slashes all
-  trimmed (`db.rs:241-242`).
+- `duckdb:/abs/path` and `duckdb:///abs/path` resolve to a _relative_ path —
+  every leading slash is trimmed (`DbConnection::connect`, `db.rs`).
 - TUI connection path ignores the saved connection's TLS block —
   `DbConnection::connect(url, None)` (`sqeel.rs:847`) skips CA/mTLS/verify in
   the TUI; they apply in `-e`.

@@ -14,8 +14,8 @@ bindings powered by [hjkl-engine](https://crates.io/crates/hjkl-engine).
 
 ## Status
 
-`0.4.x` — active development. MySQL, SQLite, and PostgreSQL support; full vim
-modal engine; LSP integration (`sqls`) with completions, hover, and
+`0.8.x` — active development. MySQL, SQLite, PostgreSQL, and DuckDB support;
+full vim modal engine; LSP integration (`sqls`) with completions, hover, and
 goto-definition; tree-sitter SQL syntax highlighting; schema browser; per-tab
 connections; headless `-e` mode for scripts; destructive-statement guard; splash
 screen; tmux/SSH-friendly leader bindings. See [CHANGELOG.md](CHANGELOG.md).
@@ -41,7 +41,7 @@ Each release publishes binary artifacts for:
   jumplist, page scroll, H/M/L, case/indent ops, dot-repeat, soft-wrap with
   `:set wrap` / `:set linebreak` and `gj`/`gk`)
 - Mouse support in all panes
-- MySQL, SQLite, PostgreSQL via sqlx
+- MySQL, SQLite, PostgreSQL via sqlx, and DuckDB
 - tree-sitter SQL syntax highlighting (dialect-aware)
 - LSP integration (`sqls`) — completions + inline diagnostic underlines + gutter
   signs, tree-sitter fallback for parse errors, auto-generated `sqls` config
@@ -232,6 +232,16 @@ url = "postgres://user:pass@host/db"
 
 sqeel scans `conns/` on startup and loads all `.toml` files.
 
+A password in the URL is stored in plain text. The form's Password field and
+`:migrate-secrets` do not work yet (see the changelog's
+[Known limitations](CHANGELOG.md)).
+
+The TUI ignores a connection's saved TLS settings; only `-e` applies them, and
+`Full` with no certificate paths saves none. To have the server's certificate
+verified, put `sslmode=verify-full` (Postgres) or `ssl-mode=VERIFY_IDENTITY`
+(MySQL) in the URL, with `sslrootcert` or `ssl-ca` for a private CA. For MySQL,
+the `sqls` language server still connects unencrypted.
+
 ## Keybindings
 
 Press `?` in normal mode to open the help overlay.
@@ -371,11 +381,11 @@ instantly, and queries still running on other connections finish normally.
 
 ### Add / Edit Connection
 
-| Key     | Action                  |
-| ------- | ----------------------- |
-| `Tab`   | Switch Name / URL field |
-| `Enter` | Save                    |
-| `Esc`   | Cancel                  |
+| Key     | Action                                                             |
+| ------- | ------------------------------------------------------------------ |
+| `Tab`   | Next field: Name, URL, Password, then TLS fields (MySQL, Postgres) |
+| `Enter` | Save                                                               |
+| `Esc`   | Cancel                                                             |
 
 ## Data
 

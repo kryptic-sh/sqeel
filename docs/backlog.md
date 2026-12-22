@@ -41,14 +41,7 @@ whose inputs changed, judged from the PR's changed files. Not started.
   a commit where a crate already on crates.io has no entry at this tree's
   version; otherwise (between cuts, or with a crate never published) it only
   warns, and the unpublished crates are not rehearsed while a published one has
-  changed. **Owner's decision, not yet done:** sqeel-config, sqeel-core and
-  sqeel-tui move to `version.workspace = true`, in the next release cut's bump
-  commit and not before. A version-only change between cuts makes
-  `rehearse-release` fail on `main`: the libraries become unpublished 0.7.1 (a
-  release candidate), and the published `sqeel` 0.7.1 then differs from its
-  upload, since its `Cargo.toml` requirements on them changed. In the cut the
-  bump makes all four crates unpublished versions, so it must publish all four
-  (internal requirements move to the new minor with it), and lands green.
+  changed.
 - **Unverified until the next tag: the AUR, Homebrew and Scoop jobs now run on
   the shared actions.** `aur-bin`, `brew-tap` and `scoop-bucket` call the
   actions of the same names (generated mode, no templates), and only a tag run
@@ -132,7 +125,7 @@ history.
     unconditionally and reaches the tree through duckdb, a default feature of
     sqeel-core.
   - **sqeel-core** decodes date and time columns through sqlx's `chrono` feature
-    (`db.rs`). sqlx 0.9.0 has features for `chrono` and `time` only, none for
+    (`db.rs`). sqlx 0.9.1 has features for `chrono` and `time` only, none for
     jiff. Moving to `time` would gain nothing while arrow requires chrono.
 
   chrono can leave the tree once arrow no longer requires it (or duckdb goes)
@@ -144,13 +137,42 @@ history.
 
 - **`tree-sitter-sequel` and `hjkl-bonsai` have to agree on one `cc`.** Cargo
   resolves a single 1.x `cc` for every target in the graph. `tree-sitter-sequel`
-  pins it as a build dependency (`~1.2.1` in 0.3.11, `~1.0.90` before 0.3.7),
-  and `hjkl-bonsai` needs it on MSVC targets for its grammar compiler. hjkl
-  0.41.7 through 0.43.3 required `cc 1.4.6`, so no `tree-sitter-sequel` release
-  could resolve beside them; hjkl 0.43.4 lowered the floor to `1.2.1`. If either
-  side moves its requirement again, the workspace stops resolving with "failed
-  to select a version for `cc`". `cargo tree -i cc --target all` shows both
-  requirements.
+  needs it as a build dependency and `hjkl-bonsai` needs it on MSVC targets for
+  its grammar compiler. `tree-sitter-sequel` 0.3.13, the locked release, asks
+  for `cc` 1.2.1 or later, so nothing holds `cc` back today. Earlier releases
+  pinned it (`~1.2.1` in 0.3.11, `~1.0.90` before 0.3.7), and hjkl 0.41.7
+  through 0.43.3 required `cc 1.4.6`, which no release of the grammar could
+  resolve beside. If either side pins or raises it again, the workspace can stop
+  resolving with "failed to select a version for `cc`".
+  `cargo tree -i cc --target all` shows both requirements.
+
+## Saved passwords and TLS in the TUI
+
+The changelog's Known limitations for 0.8.0 states both to users. A fix is
+planned for a later release, if the owner approves the dependencies.
+
+- **No password reaches the OS keyring (since 0.4.17).** Only the test helpers
+  (`install_mock_keyring` in sqeel-config's `lib.rs` and in sqeel-core's
+  `state.rs` tests) call `keyring_core::set_default_store`, so every
+  `keyring_core::Entry::new` fails outside tests. The fallback in
+  `save_connection` then writes `url`, not the `password` argument: a password
+  from the form's Password field is dropped, and moving one there from the URL
+  deletes it. `status_message` is never drawn by sqeel-tui, so the "password in
+  URL" warning in `save_new_connection` is not seen (nor is the delete
+  confirmation that `delete_selected_connection` sets the same way).
+  `migrate_connection_to_keyring` always returns `KeyringFailed`.
+- **What a fix needs:** a store crate per OS (Keychain on macOS, Credential
+  Manager on Windows, Secret Service or keyutils on Linux), registered with
+  `set_default_store` when the binary starts, which is a new dependency and so
+  the owner's call; a fallback that keeps the Password field's value; and the
+  form hint, the README's Connections section and the doc comments on
+  `save_connection` brought in line.
+- **TLS:** `connect_and_spawn` calls `DbConnection::connect(url, None)`;
+  `build_tls_config` returns `None` for `Full` with no certificate paths, so
+  that choice verifies nothing even with `-e`; `write_sqls_config` passes `sqls`
+  no TLS settings, and drops a MySQL URL's parameters, so that connection is
+  unencrypted. A fix for `sqls` has to set the Go driver's own `tls` option in
+  the DSN; forwarding `ssl-mode` won't work. No dependency is needed for these.
 
 ## Terminal tests that prove less than they say
 

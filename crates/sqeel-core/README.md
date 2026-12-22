@@ -32,20 +32,19 @@ Library crate, consumed by `sqeel-tui`. Part of the
 | Type            | Purpose                                                        |
 | --------------- | -------------------------------------------------------------- |
 | `AppState`      | Central state: active connection, tabs, results, schema cache. |
-| `UiProvider`    | Trait implemented by `sqeel-tui`; drives the render loop.      |
 | `Highlighter`   | Async-first tree-sitter SQL highlighter with `try_upgrade()`.  |
 | `HighlightSpan` | A single styled byte-range produced by the highlighter.        |
 
 ## Quick start
 
 ```rust
-use sqeel_core::{AppState, UiProvider};
-use std::sync::{Arc, Mutex};
+use sqeel_core::AppState;
 
-let state = Arc::new(Mutex::new(AppState::default()));
+// `Arc<Mutex<AppState>>`, the handle the TUI and the query tasks share.
+let state = AppState::new();
 
-// UiProvider is implemented by sqeel-tui; run the TUI loop.
-// sqeel_tui::run(state, /* show_splash */ true).await?;
+// `sqeel-tui` runs the render loop:
+// sqeel_tui::run(state, /* show_splash */ true)?;
 ```
 
 ## License

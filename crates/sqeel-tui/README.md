@@ -20,12 +20,12 @@ Library crate, consumed by the `sqeel` binary. Part of the
 
 ```rust
 use sqeel_core::AppState;
-use std::sync::{Arc, Mutex};
 
-let state = Arc::new(Mutex::new(AppState::default()));
+let state = AppState::new();
 
 // Run the TUI. show_splash = false skips the startup animation.
-sqeel_tui::run(state, /* show_splash */ true).await?;
+// Blocks on its own tokio runtime, so call it outside async code.
+sqeel_tui::run(state, /* show_splash */ true)?;
 ```
 
 The `sqeel` binary passes `--no-splash` through to the `show_splash` bool.
@@ -41,10 +41,7 @@ The `sqeel` binary passes `--no-splash` through to the `show_splash` bool.
 
 | Type               | Purpose                                                      |
 | ------------------ | ------------------------------------------------------------ |
-| `SqeelHost`        | `hjkl_engine::Host` impl: tab ops, clipboard, LSP dispatch.  |
-| `SqeelIntent`      | App-level intents emitted by `SqeelHost` and consumed by the |
-|                    | run loop (run query, switch connection, open picker, etc.).  |
-| `SqeelBufferId`    | Newtype over buffer identity used by the host.               |
+| `SqeelHost`        | `hjkl_engine::Host` impl: viewport and clipboard outbox.     |
 | `SqeelStartScreen` | Splash screen: block-cursor animation tracing the sqeel art. |
 
 ## License

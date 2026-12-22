@@ -41,7 +41,7 @@ for conn in load_connections()? {
 }
 
 // Add or update a connection (file: ~/.config/sqeel/conns/<name>.toml).
-save_connection("local", "postgres://localhost/mydb")?;
+save_connection("local", "postgres://localhost/mydb", None, None)?;
 
 // Remove a connection.
 delete_connection("local")?;
