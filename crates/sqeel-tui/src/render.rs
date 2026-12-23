@@ -3953,6 +3953,7 @@ mod message_line_tests {
             hjkl_engine::types::DefaultHost::new(),
             hjkl_engine::types::Options::default(),
         );
+        hjkl_vim::install_vim_discipline(&mut editor);
         let search = SchemaSearch::from_initial(None);
         let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
         let mut areas = DrawAreas::default();
