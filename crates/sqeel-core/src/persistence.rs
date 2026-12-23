@@ -213,7 +213,7 @@ pub fn load_result_for(conn_slug: &str, name: &str) -> anyhow::Result<QueryResul
     let dir = results_dir_or_err(conn_slug)?;
     // The name is sourced from session files, so refuse anything but a
     // plain filename — a `..` or absolute reference must not read outside
-    // this connection's results dir (Audit 2026-08-06 hardening).
+    // this connection's results dir.
     let mut components = Path::new(name).components();
     if !matches!(
         (components.next(), components.next()),

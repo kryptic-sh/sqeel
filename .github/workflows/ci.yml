@@ -319,8 +319,9 @@ jobs:
   # hyphenated pkgver, and the stable tap and bucket should not get one.
   #
   # Each job reads its key as `secrets.<NAME>` inside the `release`
-  # environment; the key is an org secret today and moves to a `release`
-  # environment secret (docs/backlog.md):
+  # environment; the key is an org secret today, and whether it moves to a
+  # `release` environment secret is open
+  # (docs/backlog/publish-secrets-home.md):
   #   AUR_SSH_KEY   - key of the AUR account that owns `sqeel-bin`.
   #   BREW_SSH_KEY  - deploy key (write) on kryptic-sh/homebrew-tap.
   #   SCOOP_SSH_KEY - deploy key (write) on kryptic-sh/scoop-bucket.

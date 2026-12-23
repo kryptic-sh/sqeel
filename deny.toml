@@ -14,8 +14,8 @@ yanked = "deny"
 ignore = [
     # chrono is unmaintained (RUSTSEC-2026-0543, no vulnerability). arrow
     # requires it unconditionally and reaches the tree through duckdb, so it
-    # cannot leave the tree while duckdb is enabled. See the backlog entry
-    # "Replace chrono with jiff". Drop this once chrono is gone.
+    # cannot leave the tree while duckdb is enabled. See
+    # docs/backlog/chrono-out-of-the-tree.md. Drop this once chrono is gone.
     { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained, not vulnerable; arrow, which duckdb depends on, requires it" },
 ]
 
