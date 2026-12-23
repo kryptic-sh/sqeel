@@ -151,8 +151,12 @@ history.
 ## Saved connections and passwords
 
 - No test runs a real OS keyring: the tests use the mock store, and CI only
-  compiles `keyring_store`. Not checked either: whether entries written by sqeel
-  releases before 0.4.17 are read by the new stores.
+  compiles `keyring_store`.
+- Keys typed while sqeel waits for the keyring at startup are not dropped, as
+  `run_loop` drops them only for a save, a delete and `:migrate-secrets`. They
+  go to the `DATABASE_URL` y/N prompt (`prompt_yes_no` in
+  `apps/sqeel/src/bin/sqeel.rs`), the splash or the editor. Read from the code,
+  not reproduced.
 
 ## Terminal tests that prove less than they say
 

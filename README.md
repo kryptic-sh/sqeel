@@ -242,9 +242,10 @@ saving keeps it, warns, and it is sent to the URL you saved.
 
 A locked keyring makes your desktop ask to unlock it first, at startup or on
 save. sqeel waits 30 seconds for an answer, then carries on without the keyring
-for the rest of that run. sqeel says when it is waiting, and drops what you type
-meanwhile. `-e` with `--url` never asks it, and `-e` with `-c` asks only for
-that connection.
+for the rest of that run. sqeel says when it is waiting. Keys typed while a
+save, a delete or `:migrate-secrets` waits are dropped; those typed during the
+wait at startup are not, and reach whatever comes next. `-e` with `--url` never
+asks it, and `-e` with `-c` asks only for that connection.
 
 A password the keyring does not take is written as plain text inside the URL in
 the connection file (readable only by you on Linux and macOS), and sqeel says
