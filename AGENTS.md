@@ -273,10 +273,11 @@ For repositories that have them.
   `.config/nextest.toml` runs `sqeel-core` and `sqeel-tui` tests one at a time.
 - CI alone compiles other OSes' `cfg` arms (`apps/sqeel/tests/e2e.rs` is Unix
   only), and no CI job compiles the `not(feature = "duckdb")` arms.
-- Passwords: keep files that can hold one owner-only on Unix: `write_private`,
-  or `create_new` with 0600 in a temp dir, as `write_sqls_config` does. Keyring
-  storage and TUI TLS are broken: read
-  [the backlog entry](docs/backlog.md#saved-passwords-and-tls-in-the-tui) first.
+- Passwords: keep files that can hold one owner-only on Unix (`write_private`,
+  or `create_new` 0600 in a temp dir). Only the binary registers a keyring,
+  never under `--sandbox`. Call it through `keyring_call`, with no `AppState`
+  lock held; tests use the `keyring_core` mock. TUI TLS is broken: read
+  [the backlog entry](docs/backlog.md#tls-in-the-tui) first.
 - `--sandbox` spares sqeel's config and data, not `:Anvil`'s real tool store.
 - Env prefix `SQEEL_` (`E2E_SETTLE_MS` predates the rule). Config keys are flat
   `snake_case` under a table (`[editor]`); defaults live in
