@@ -178,14 +178,17 @@ pub(crate) fn parse_anvil_cmd(rest: &str) -> AnvilCmd<'_> {
 
 /// Execute the `:migrate-secrets` ex-command.
 ///
-/// Walks all known connections via `load_connections`, identifies those with
+/// Walks all known connections via `load_connection_files`, identifies those with
 /// inline passwords, and attempts to migrate each one to the OS keyring via
 /// `migrate_connection_to_keyring`. Returns a list of toast messages (one per
 /// connection attempted, plus a summary).
 pub(crate) fn run_migrate_secrets() -> Vec<(String, ToastKind)> {
-    use sqeel_core::config::{MigrationResult, migrate_connection_to_keyring};
+    use sqeel_core::config::{
+        MigrationResult, load_connection_files, migrate_connection_to_keyring,
+    };
 
-    let conns = match sqeel_core::config::load_connections() {
+    // Only the names are needed: a password in the keyring is already moved.
+    let (conns, warnings) = match load_connection_files() {
         Ok(c) => c,
         Err(e) => {
             return vec![(
@@ -198,7 +201,10 @@ pub(crate) fn run_migrate_secrets() -> Vec<(String, ToastKind)> {
     let mut migrated = 0usize;
     let mut skipped = 0usize;
     let mut failed = 0usize;
-    let mut msgs: Vec<(String, ToastKind)> = Vec::new();
+    let mut msgs: Vec<(String, ToastKind)> = warnings
+        .into_iter()
+        .map(|warning| (warning, ToastKind::Error))
+        .collect();
 
     for conn in &conns {
         match migrate_connection_to_keyring(&conn.name) {
@@ -216,8 +222,8 @@ pub(crate) fn run_migrate_secrets() -> Vec<(String, ToastKind)> {
                 failed += 1;
                 msgs.push((
                     format!(
-                        "`{}` keyring write failed: {} (left as plaintext)",
-                        conn.name, reason
+                        "`{}` password left as plain text in its connection file: {reason}",
+                        conn.name
                     ),
                     ToastKind::Error,
                 ));
@@ -233,7 +239,7 @@ pub(crate) fn run_migrate_secrets() -> Vec<(String, ToastKind)> {
     }
 
     let summary = format!(
-        ":migrate-secrets done — {migrated} migrated, {skipped} skipped (no password), {failed} failed"
+        ":migrate-secrets done — {migrated} migrated, {skipped} skipped (no password to move), {failed} failed"
     );
     msgs.push((summary, ToastKind::Info));
     msgs

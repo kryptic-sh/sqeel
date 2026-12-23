@@ -148,33 +148,23 @@ history.
   resolving with "failed to select a version for `cc`".
   `cargo tree -i cc --target all` shows both requirements.
 
-## Saved passwords and TLS in the TUI
+## TLS in the TUI
 
-The changelog's Known limitations for 0.8.0 states both to users. A fix is
-planned for a later release, if the owner approves the dependencies.
+The changelog's Known limitations for 0.8.0 states it to users. A fix is planned
+for a later release, and needs no new dependency.
 
-- **No password reaches the OS keyring (since 0.4.17).** Only the test helpers
-  (`install_mock_keyring` in sqeel-config's `lib.rs` and in sqeel-core's
-  `state.rs` tests) call `keyring_core::set_default_store`, so every
-  `keyring_core::Entry::new` fails outside tests. The fallback in
-  `save_connection` then writes `url`, not the `password` argument: a password
-  from the form's Password field is dropped, and moving one there from the URL
-  deletes it. `status_message` is never drawn by sqeel-tui, so the "password in
-  URL" warning in `save_new_connection` is not seen (nor is the delete
-  confirmation that `delete_selected_connection` sets the same way).
-  `migrate_connection_to_keyring` always returns `KeyringFailed`.
-- **What a fix needs:** a store crate per OS (Keychain on macOS, Credential
-  Manager on Windows, Secret Service or keyutils on Linux), registered with
-  `set_default_store` when the binary starts, which is a new dependency and so
-  the owner's call; a fallback that keeps the Password field's value; and the
-  form hint, the README's Connections section and the doc comments on
-  `save_connection` brought in line.
-- **TLS:** `connect_and_spawn` calls `DbConnection::connect(url, None)`;
-  `build_tls_config` returns `None` for `Full` with no certificate paths, so
-  that choice verifies nothing even with `-e`; `write_sqls_config` passes `sqls`
-  no TLS settings, and drops a MySQL URL's parameters, so that connection is
-  unencrypted. A fix for `sqls` has to set the Go driver's own `tls` option in
-  the DSN; forwarding `ssl-mode` won't work. No dependency is needed for these.
+`connect_and_spawn` calls `DbConnection::connect(url, None)`; `build_tls_config`
+returns `None` for `Full` with no certificate paths, so that choice verifies
+nothing even with `-e`; `write_sqls_config` passes `sqls` no TLS settings, and
+drops a MySQL URL's parameters, so that connection is unencrypted. A fix for
+`sqls` has to set the Go driver's own `tls` option in the DSN; forwarding
+`ssl-mode` won't work.
+
+## Saved connections and passwords
+
+- No test runs a real OS keyring: the tests use the mock store, and CI only
+  compiles `keyring_store`. Not checked either: whether entries written by sqeel
+  releases before 0.4.17 are read by the new stores.
 
 ## Terminal tests that prove less than they say
 

@@ -14,12 +14,20 @@
 //!
 //! Missing file → bundled defaults. Never writes to disk.
 
+mod password;
 pub mod pgpass;
+pub use password::{
+    KEYRING_WAITING, PasswordStorage, delete_keyring_entry, keyring_available, keyring_call,
+    keyring_password, mask_connection_name, mask_url_password, set_keyring_unavailable,
+    set_keyring_wait_hook, split_url_password, url_names_user, url_with_password,
+};
 pub use pgpass::{PgpassEntry, load_pgpass, load_pgpass_from};
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use hjkl_config::{AppConfig, Validate, ValidationError, ensure_non_empty_str, ensure_non_zero};
+use password::store_in_keyring;
 use serde::{Deserialize, Serialize};
 
 /// Modal keybinding scheme for the SQL panes, parsed from the config's
@@ -226,7 +234,7 @@ pub struct TlsConfig {
 ///
 /// The `name` field is derived from the filename at load time and is never
 /// written to the TOML file (hence `skip_serializing`).
-#[derive(Debug, Deserialize, Serialize, Clone)]
+#[derive(Deserialize, Serialize, Clone)]
 pub struct ConnectionConfig {
     pub url: String,
     /// Derived from filename at load time; not present in the .toml file itself.
@@ -237,114 +245,141 @@ pub struct ConnectionConfig {
     pub tls: Option<TlsConfig>,
 }
 
+/// The URL can hold a password, so it is masked.
+impl std::fmt::Debug for ConnectionConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConnectionConfig")
+            .field("url", &mask_url_password(&self.url))
+            .field("name", &self.name)
+            .field("tls", &self.tls)
+            .finish()
+    }
+}
+
 /// Result of attempting to migrate a connection's password to the OS keyring.
 #[derive(Debug, PartialEq, Eq)]
 pub enum MigrationResult {
-    /// Password was successfully moved to the keyring; TOML now has no password.
+    /// The password is in the keyring and was read back; the TOML has none.
     Migrated,
     /// The connection URL had no inline password — nothing to migrate.
     NoPassword,
-    /// Keyring write failed; URL left unchanged. Contains the error message.
+    /// The keyring did not take the password; the file is unchanged. Says why.
     KeyringFailed(String),
 }
 
-/// Keyring service name for all sqeel credentials.
-const KEYRING_SERVICE: &str = "sqeel";
-
-/// Build a keyring `Entry` for the given connection `name`.
-fn keyring_entry(name: &str) -> anyhow::Result<keyring_core::Entry> {
-    keyring_core::Entry::new(KEYRING_SERVICE, name)
-        .map_err(|e| anyhow::anyhow!("keyring entry creation failed: {e}"))
-}
-
-/// Strip the password out of a URL, returning `(url_without_password, password)`.
-///
-/// Returns `(original_url, None)` when the URL has no inline password or cannot
-/// be parsed by the `url` crate. The returned URL-without-password preserves all
-/// other components (host, path, query).
-///
-/// The returned password is percent-*decoded*: `Url::password()` yields the raw
-/// encoded slice (e.g. `p%40ss` for `p@ss`), and `set_password` re-encodes on
-/// splice — so storing the encoded form in the keyring would double-encode on
-/// every save/load cycle. The keyring is the safe place for the raw password.
-fn split_url_password(raw: &str) -> (String, Option<String>) {
-    let Ok(mut parsed) = url::Url::parse(raw) else {
-        return (raw.to_string(), None);
-    };
-    let password = parsed.password().filter(|p| !p.is_empty()).map(|p| {
-        percent_encoding::percent_decode_str(p)
-            .decode_utf8()
-            .map(|c| c.into_owned())
-            .unwrap_or_else(|_| p.to_string())
-    });
-    if password.is_some() {
-        // Silently ignore errors — if we cannot clear the password field
-        // (e.g. cannot-be-a-base URLs) we fall back to the original URL.
-        let _ = parsed.set_password(None);
-    }
-    (parsed.to_string(), password)
-}
-
-/// Splice `password` back into `url` at the userinfo position.
-///
-/// Returns `url` unmodified when the URL cannot be parsed or has no username
-/// (we can't meaningfully place a password without a user component).
-fn splice_password_into_url(url: &str, password: &str) -> String {
-    let Ok(mut parsed) = url::Url::parse(url) else {
-        return url.to_string();
-    };
-    // Only splice if there is already a username; otherwise the URL doesn't
-    // have a natural home for the password segment.
-    if parsed.username().is_empty() {
-        return url.to_string();
-    }
-    let _ = parsed.set_password(Some(password));
-    parsed.to_string()
-}
-
-/// Load all connections from `<config_dir>/conns/*.toml`.
-///
-/// Returns an empty `Vec` if the directory does not exist yet. Each file's
-/// stem (e.g. `prod` from `prod.toml`) becomes `ConnectionConfig::name`.
-///
-/// For each connection whose URL has no inline password, the keyring is
-/// queried; if an entry exists the password is spliced back into the URL
-/// before returning. Failures (no keyring daemon, no entry) leave the URL
-/// as-is.
-pub fn load_connections() -> anyhow::Result<Vec<ConnectionConfig>> {
+/// The name and path of every file in `<config_dir>/conns/*.toml`.
+fn connection_paths() -> anyhow::Result<Vec<(String, PathBuf)>> {
     let conns_dir = conns_dir()?;
 
     if !conns_dir.exists() {
         return Ok(vec![]);
     }
 
-    let mut conns = Vec::new();
+    let mut paths = Vec::new();
     for entry in std::fs::read_dir(&conns_dir)? {
-        let entry = entry?;
-        let path = entry.path();
+        let path = entry?.path();
         if path.extension().and_then(|e| e.to_str()) == Some("toml") {
             let name = path
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or("unknown")
                 .to_string();
-            let content = std::fs::read_to_string(&path)?;
-            let mut conn: ConnectionConfig = toml::from_str(&content)?;
-            conn.name = name.clone();
-
-            // If the stored URL has no inline password, check the keyring.
-            let (_, inline_pw) = split_url_password(&conn.url);
-            if inline_pw.is_none()
-                && let Ok(kr) = keyring_entry(&name)
-                && let Ok(pw) = kr.get_password()
-            {
-                conn.url = splice_password_into_url(&conn.url, &pw);
-            }
-
-            conns.push(conn);
+            paths.push((name, path));
         }
     }
-    Ok(conns)
+    Ok(paths)
+}
+
+/// The names of the saved connections, those whose files do not parse included.
+pub fn connection_names() -> anyhow::Result<Vec<String>> {
+    Ok(connection_paths()?
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect())
+}
+
+/// Load all connections from `<config_dir>/conns/*.toml` as written, without
+/// asking the keyring.
+///
+/// Returns an empty `Vec` if the directory does not exist yet. Each file's
+/// stem (e.g. `prod` from `prod.toml`) becomes `ConnectionConfig::name`. The
+/// second value holds one warning, for the user, per file that could not be
+/// read; the other files are still loaded.
+pub fn load_connection_files() -> anyhow::Result<(Vec<ConnectionConfig>, Vec<String>)> {
+    let mut conns = Vec::new();
+    let mut warnings = Vec::new();
+    for (name, path) in connection_paths()? {
+        match read_connection(&path) {
+            Ok(mut conn) => {
+                conn.name = name;
+                conns.push(conn);
+            }
+            Err(e) => warnings.push(e.to_string()),
+        }
+    }
+    Ok((conns, warnings))
+}
+
+/// [`load_connection_files`], with passwords from the keyring.
+///
+/// For each connection whose URL names a user and has no inline password, the
+/// keyring is queried; if an entry exists the password is spliced into the URL
+/// before returning. A keyring failure leaves the URL as-is and adds a warning.
+pub fn load_connections() -> anyhow::Result<(Vec<ConnectionConfig>, Vec<String>)> {
+    load_connections_for(None)
+}
+
+/// [`load_connections`] for a run that uses only the connection `only`: the
+/// keyring is asked about no other, and once that one's file has been read
+/// nothing is said about the others. `None` stands for every connection.
+pub fn load_connections_for(
+    only: Option<&str>,
+) -> anyhow::Result<(Vec<ConnectionConfig>, Vec<String>)> {
+    let (mut conns, mut warnings) = load_connection_files()?;
+    if conns.iter().any(|c| Some(c.name.as_str()) == only) {
+        warnings.clear();
+    }
+    let wanted = conns
+        .iter_mut()
+        .filter(|c| only.is_none_or(|name| c.name == name))
+        // Only a URL that names a user and has no inline password is looked up.
+        .filter(|c| split_url_password(&c.url).1.is_none() && url_names_user(&c.url));
+    let mut unread = Vec::new();
+    let mut why = String::new();
+    for conn in wanted {
+        match keyring_password(&conn.name) {
+            Ok(Some(pw)) => {
+                if let Some(url) = url_with_password(&conn.url, &pw) {
+                    conn.url = url;
+                }
+            }
+            Ok(None) => {}
+            Err(reason) => {
+                unread.push(format!("`{}`", conn.name));
+                why = reason;
+            }
+        }
+    }
+    if !unread.is_empty() {
+        warnings.push(format!(
+            "No password was read from the keyring for {}: {why}",
+            unread.join(", ")
+        ));
+    }
+    Ok((conns, warnings))
+}
+
+/// Read one connection file. A parse error is reported without the source line
+/// a TOML error quotes, which can hold the password.
+fn read_connection(path: &Path) -> anyhow::Result<ConnectionConfig> {
+    let content = std::fs::read_to_string(path)?;
+    toml::from_str(&content).map_err(|e: toml::de::Error| {
+        anyhow::anyhow!(
+            "invalid connection file {}: {}",
+            path.display(),
+            e.message()
+        )
+    })
 }
 
 /// Save a connection to `<config_dir>/conns/<name>.toml`.
@@ -352,15 +387,18 @@ pub fn load_connections() -> anyhow::Result<Vec<ConnectionConfig>> {
 /// `name` must contain only alphanumeric characters, `-`, or `_`.
 /// The directory is created if it does not exist.
 ///
-/// When `password` is `Some(non-empty)`:
-/// 1. The password segment is stripped from `url` before writing to TOML.
-/// 2. The password is stored in the OS keyring under `("sqeel", name)`.
-/// 3. If the keyring write fails (e.g. no dbus on Linux), a warning is
-///    logged and the URL with the inline password is written to TOML as a
-///    fallback (graceful degradation per issue #26).
+/// The password is `password` when non-empty, else the one inline in `url`. It
+/// is stored in the OS keyring under `("sqeel", name)` and read back, and only
+/// then left out of the file. Otherwise (no keyring, a failed write or
+/// read-back, or a URL naming no user, which [`load_connections`] would not
+/// look up) it is written inside the URL in the owner-only connection file. The
+/// returned [`PasswordStorage`] says which, so the caller can tell the user.
 ///
-/// When `password` is `None` or empty the URL is written as-is (existing
-/// behaviour preserved).
+/// A password for a URL with no place for one (no host, or a SQLite or DuckDB
+/// file) is an error, and nothing is written.
+///
+/// With no password at all, `url` is written as given and the keyring is left
+/// alone.
 ///
 /// When `tls` is `Some`, the TLS configuration is serialised into the
 /// `[tls]` block of the TOML file. `None` means no TLS override — the
@@ -371,7 +409,7 @@ pub fn save_connection(
     url: &str,
     password: Option<&str>,
     tls: Option<&TlsConfig>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<PasswordStorage> {
     if !name
         .chars()
         .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
@@ -379,113 +417,232 @@ pub fn save_connection(
         anyhow::bail!("Connection name may only contain letters, digits, - and _");
     }
 
-    let (url_no_pw, existing_inline_pw) = split_url_password(url);
+    let conns_dir = conns_dir()?;
+    let path = conns_dir.join(format!("{name}.toml"));
 
-    // Decide which password to persist to keyring (explicit arg wins, then
-    // any password that was already inline in the URL).
-    let pw_to_store: Option<&str> = match password {
-        Some(p) if !p.is_empty() => Some(p),
-        _ => existing_inline_pw.as_deref(),
-    };
-
-    // Determine the URL we actually write to disk: always strip the password.
-    let url_to_write = &url_no_pw;
-
-    // Attempt keyring write when we have a password.
-    let keyring_ok = if let Some(pw) = pw_to_store {
-        match keyring_entry(name).and_then(|e| {
-            e.set_password(pw)
-                .map_err(|e| anyhow::anyhow!("keyring set_password failed: {e}"))
-        }) {
-            Ok(()) => true,
-            Err(e) => {
-                tracing_warn_or_eprintln(&format!(
-                    "sqeel: keyring unavailable for '{name}': {e}; falling back to plaintext"
-                ));
-                false
+    // An explicit password wins over one already inline in the URL.
+    let (url_no_pw, inline_pw) = split_url_password(url);
+    let (file_url, storage) = match password.filter(|p| !p.is_empty()).or(inline_pw.as_deref()) {
+        None => (url.to_string(), PasswordStorage::NoPassword),
+        Some(pw) => {
+            let with_pw = url_with_password(&url_no_pw, pw).ok_or_else(|| {
+                anyhow::anyhow!("This URL cannot hold a password: add a host or clear it")
+            })?;
+            match store_in_keyring(name, &url_no_pw, pw) {
+                Ok(()) => (url_no_pw, PasswordStorage::Keyring),
+                Err(reason) => (
+                    with_pw,
+                    PasswordStorage::File {
+                        path: path.clone(),
+                        reason,
+                    },
+                ),
             }
         }
-    } else {
-        // No password → nothing to store in keyring; always write URL as-is.
-        true
     };
 
-    // If keyring failed and we have a password, fall back to plaintext URL.
-    let final_url = if !keyring_ok {
-        url.to_string()
-    } else {
-        url_to_write.to_string()
-    };
-
-    let conns_dir = conns_dir()?;
     std::fs::create_dir_all(&conns_dir)?;
     let conn = ConnectionConfig {
-        url: final_url,
+        url: file_url,
         name: String::new(),
         tls: tls.cloned(),
     };
     let content = toml::to_string(&conn)?;
-    write_private(&conns_dir.join(format!("{name}.toml")), content.as_bytes())?;
-    Ok(())
+    write_private(&path, content.as_bytes())?;
+    Ok(storage)
 }
 
-/// Write `content` to `path` owner-only (0600). Connection files can hold
-/// a plaintext password (the keyring-fallback path), and
-/// `std::fs::write` defaults to 0644 under the 0755 config dir. The mode
-/// is applied at creation on Unix so a fresh file is never world-readable;
-/// a pre-existing (legacy 0644) file is chmodded down after writing.
+/// [`save_connection`] under a new `name`, then remove `original`.
+///
+/// With `password` `None` and none in `url`, the password the keyring holds for
+/// `original` moves with the connection; `Some("")` leaves it behind. The
+/// `Some` returned beside the storage is a warning for the user: a password may
+/// still be under `original` in the keyring.
+///
+/// Names differing only in case are refused: they share a file on macOS and
+/// Windows, so removing the old one would remove the new one.
+pub fn rename_connection(
+    original: &str,
+    name: &str,
+    url: &str,
+    password: Option<&str>,
+    tls: Option<&TlsConfig>,
+) -> anyhow::Result<(PasswordStorage, Option<String>)> {
+    if original.to_lowercase() == name.to_lowercase() {
+        anyhow::bail!("Rename to another name first to change only its case");
+    }
+    let mut carried = None;
+    let mut unread = None;
+    if password.is_none()
+        && split_url_password(url).1.is_none()
+        && url_with_password(url, "probe").is_some()
+    {
+        match keyring_password(original) {
+            Ok(found) => carried = found,
+            Err(reason) => unread = Some(reason),
+        }
+    }
+    let storage = save_connection(name, url, carried.as_deref().or(password), tls)?;
+    let removed = match unread {
+        // Keep the entry: deleting what could not be copied would lose it.
+        Some(reason) => remove_connection_file(original).map(|had_user| {
+            had_user.then(|| {
+                format!(
+                    "Any password the keyring holds for `{original}` was not moved to `{name}` and is still there: {reason}"
+                )
+            })
+        }),
+        None => delete_connection(original),
+    };
+    // The new connection is saved: an error from here would have the rename
+    // tried again, and refused because the name is now taken.
+    let warning = removed.unwrap_or_else(|e| {
+        Some(format!(
+            "`{original}` could not be removed and is still saved: {e}"
+        ))
+    });
+    Ok((storage, warning))
+}
+
+/// Write `content` to `path` owner-only (0600 on Unix). Connection files can
+/// hold a plaintext password (the keyring-fallback path), and
+/// `std::fs::write` defaults to 0644 under the 0755 config dir.
+///
+/// The content goes to a new file beside `path`, which is then renamed over it,
+/// so a write that fails part way leaves the old content. A symlink is
+/// followed; one that points nowhere is replaced by the file. Where no new file
+/// can be made or renamed over `path` (a read-only directory, a bind mount) it
+/// is written in place, as is something that is not a regular file (a device, a
+/// pipe). Any other failure leaves `path` as it was.
 ///
 /// Shared with sqeel-core: re-exported there as
 /// `sqeel_core::persistence::write_private` and used for state files
 /// (queries, results) that can also hold sensitive data.
 pub fn write_private(path: &std::path::Path, content: &[u8]) -> anyhow::Result<()> {
+    use std::io::Write as _;
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    if std::fs::metadata(&target).is_ok_and(|m| !m.is_file()) {
+        std::fs::write(&target, content)?;
+        return Ok(());
+    }
+    let file_name = target
+        .file_name()
+        .ok_or_else(|| anyhow::anyhow!("not a file path: {}", target.display()))?;
+    let temporary = target.with_file_name(format!(
+        ".{}.{}.{}.tmp",
+        file_name.to_string_lossy(),
+        std::process::id(),
+        SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut file = match private_options().create_new(true).open(&temporary) {
+        Ok(file) => file,
+        Err(e) if cannot_replace(&e) => return write_in_place(&target, content),
+        Err(e) => return Err(e.into()),
+    };
+    let written = file.write_all(content).and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(e) = written {
+        // The write's own error is the one to report.
+        let _ = std::fs::remove_file(&temporary);
+        return Err(e.into());
+    }
+    match std::fs::rename(&temporary, &target) {
+        Ok(()) => Ok(()),
+        Err(e) => after_failed_rename(e, &temporary, &target, content),
+    }
+}
+
+/// Whether `error`, from making the file that would replace another or from
+/// renaming it over that one, says it cannot be done there, rather than that
+/// writing is failing: writing in place truncates, and would lose what the file
+/// holds if it failed too.
+fn cannot_replace(error: &std::io::Error) -> bool {
+    use std::io::ErrorKind;
+    matches!(
+        error.kind(),
+        ErrorKind::PermissionDenied
+            | ErrorKind::ReadOnlyFilesystem
+            | ErrorKind::ResourceBusy
+            | ErrorKind::CrossesDevices
+            | ErrorKind::InvalidFilename
+    )
+}
+
+/// The rest of [`write_private`] once `temporary`, which holds `content`, could
+/// not be renamed over `target`.
+fn after_failed_rename(
+    error: std::io::Error,
+    temporary: &std::path::Path,
+    target: &std::path::Path,
+    content: &[u8],
+) -> anyhow::Result<()> {
+    if !cannot_replace(&error) {
+        // The rename's own error is the one to report.
+        let _ = std::fs::remove_file(temporary);
+        return Err(error.into());
+    }
+    write_in_place(target, content).map_err(|e| {
+        anyhow::anyhow!(
+            "{} could not be written ({e}); the complete new content is in {}",
+            target.display(),
+            temporary.display()
+        )
+    })?;
+    // The content is where it belongs; a leftover file is owner-only.
+    let _ = std::fs::remove_file(temporary);
+    Ok(())
+}
+
+/// How [`write_private`] opens a file: for writing, owner-only if it is new.
+fn private_options() -> std::fs::OpenOptions {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true);
     #[cfg(unix)]
     {
-        use std::io::Write as _;
-        use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(path)?;
-        f.write_all(content)?;
-        // Covers a pre-existing file created 0644 before this hardening.
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-        Ok(())
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
     }
-    #[cfg(not(unix))]
+    options
+}
+
+/// [`write_private`] for a file that cannot be replaced: rewrite it as it is.
+fn write_in_place(path: &std::path::Path, content: &[u8]) -> anyhow::Result<()> {
+    use std::io::Write as _;
+    let mut file = private_options().create(true).truncate(false).open(path)?;
+    // Restricted before it holds the content: a file that was there keeps its
+    // mode unless it is changed.
+    #[cfg(unix)]
     {
-        std::fs::write(path, content)?;
-        Ok(())
+        use std::os::unix::fs::PermissionsExt as _;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
     }
+    file.set_len(0)?;
+    file.write_all(content)?;
+    Ok(())
 }
 
 /// Attempt to migrate an existing connection's inline password to the OS keyring.
 ///
 /// Reads the current TOML for `name`, checks whether the URL has an inline
 /// password, and if so:
-/// 1. Writes the password to the keyring.
+/// 1. Writes the password to the keyring and reads it back.
 /// 2. Overwrites the TOML file with the password-stripped URL.
 ///
 /// Returns [`MigrationResult`] to indicate what happened. The connection file
-/// is never modified unless the keyring write succeeds.
+/// is never modified unless the password was read back.
 pub fn migrate_connection_to_keyring(name: &str) -> anyhow::Result<MigrationResult> {
     let path = conns_dir()?.join(format!("{name}.toml"));
-    let content = std::fs::read_to_string(&path)?;
-    let conn: ConnectionConfig = toml::from_str(&content)?;
+    let conn = read_connection(&path)?;
     let (url_no_pw, pw) = split_url_password(&conn.url);
     let Some(pw) = pw else {
         return Ok(MigrationResult::NoPassword);
     };
-    let entry = match keyring_entry(name) {
-        Ok(e) => e,
-        Err(e) => return Ok(MigrationResult::KeyringFailed(e.to_string())),
-    };
-    if let Err(e) = entry.set_password(&pw) {
-        return Ok(MigrationResult::KeyringFailed(e.to_string()));
+    if let Err(reason) = store_in_keyring(name, &url_no_pw, &pw) {
+        return Ok(MigrationResult::KeyringFailed(reason));
     }
-    // Keyring write succeeded — overwrite TOML with password-stripped URL,
+    // The keyring has it — overwrite TOML with the password-stripped URL,
     // preserving any existing TLS configuration.
     let updated = ConnectionConfig {
         url: url_no_pw,
@@ -497,42 +654,37 @@ pub fn migrate_connection_to_keyring(name: &str) -> anyhow::Result<MigrationResu
     Ok(MigrationResult::Migrated)
 }
 
-/// Remove the keyring entry for `name`, ignoring "no entry" errors.
-pub fn delete_keyring_entry(name: &str) {
-    if let Ok(entry) = keyring_entry(name) {
-        match entry.delete_credential() {
-            Ok(()) | Err(keyring_core::Error::NoEntry) => {}
-            Err(e) => {
-                tracing_warn_or_eprintln(&format!(
-                    "sqeel: failed to delete keyring entry for '{name}': {e}"
-                ));
-            }
-        }
+/// Remove `<config_dir>/conns/<name>.toml` if it exists. Returns whether the
+/// keyring could be holding its password: the URL named a user, or the file
+/// could not be read to tell.
+fn remove_connection_file(name: &str) -> anyhow::Result<bool> {
+    let path = conns_dir()?.join(format!("{name}.toml"));
+    let had_user = read_connection(&path)
+        .map(|c| url_names_user(&c.url))
+        .unwrap_or(true);
+    if path.exists() {
+        std::fs::remove_file(path)?;
     }
+    Ok(had_user)
 }
 
 /// Remove `<config_dir>/conns/<name>.toml` if it exists.
 /// Also cleans up any keyring entry for `name`.
-pub fn delete_connection(name: &str) -> anyhow::Result<()> {
-    let path = conns_dir()?.join(format!("{name}.toml"));
-    if path.exists() {
-        std::fs::remove_file(path)?;
-    }
-    delete_keyring_entry(name);
-    Ok(())
-}
-
-/// Emit a tracing warning when the `tracing` crate is wired up; otherwise
-/// fall back to `eprintln!` so the message isn't silently swallowed in
-/// non-TUI contexts (tests, CLI tools).
-fn tracing_warn_or_eprintln(msg: &str) {
-    // We don't have a hard dep on `tracing` in this crate, so use eprintln.
-    // sqeel-tui wires up the tracing subscriber; any log emitted here
-    // propagates through the normal mechanism when the subscriber exists.
-    eprintln!("WARN {msg}");
+///
+/// The `Some` value is a warning for the user: the keyring entry could not be
+/// removed, so a password saved there is still there.
+pub fn delete_connection(name: &str) -> anyhow::Result<Option<String>> {
+    let had_user = remove_connection_file(name)?;
+    Ok(match delete_keyring_entry(name) {
+        Err(e) if had_user => Some(e.to_string()),
+        _ => None,
+    })
 }
 
 /// Install the `keyring-core` mock store as the process-wide default.
+/// What is written under a name starting with `forgets` cannot be read back,
+/// one starting with `unordered` is read back only on the thread that wrote it,
+/// and a call for one starting with `hangs` never returns.
 ///
 /// Call this **once** at the top of any test module that exercises keyring
 /// paths. The mock store is in-process and leaves the user's real OS keyring
@@ -544,8 +696,173 @@ pub fn install_mock_keyring() {
     static INIT: Once = Once::new();
     INIT.call_once(|| {
         let store = keyring_core::mock::Store::new().expect("mock keyring store creation failed");
-        keyring_core::set_default_store(store);
+        keyring_core::set_default_store(std::sync::Arc::new(TestStore(store)));
     });
+}
+
+#[cfg(test)]
+use keyring_core::api::CredentialStoreApi;
+
+#[cfg(test)]
+struct TestStore(std::sync::Arc<keyring_core::mock::Store>);
+
+#[cfg(test)]
+impl CredentialStoreApi for TestStore {
+    fn vendor(&self) -> String {
+        self.0.vendor()
+    }
+
+    fn id(&self) -> String {
+        self.0.id()
+    }
+
+    fn build(
+        &self,
+        service: &str,
+        user: &str,
+        modifiers: Option<&std::collections::HashMap<&str, &str>>,
+    ) -> keyring_core::Result<keyring_core::Entry> {
+        if user.starts_with("forgets") {
+            return Ok(keyring_core::Entry::new_with_credential(
+                std::sync::Arc::new(Forgetful),
+            ));
+        }
+        if user.starts_with("unordered") {
+            return Ok(keyring_core::Entry::new_with_credential(
+                std::sync::Arc::new(Unordered),
+            ));
+        }
+        if user.starts_with("hangs") {
+            return Ok(keyring_core::Entry::new_with_credential(
+                std::sync::Arc::new(Hanging),
+            ));
+        }
+        self.0.build(service, user, modifiers)
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// A credential that accepts a password and then has none.
+#[cfg(test)]
+#[derive(Debug)]
+struct Forgetful;
+
+#[cfg(test)]
+impl keyring_core::api::CredentialApi for Forgetful {
+    fn set_secret(&self, _: &[u8]) -> keyring_core::Result<()> {
+        Ok(())
+    }
+
+    fn get_secret(&self) -> keyring_core::Result<Vec<u8>> {
+        Err(keyring_core::Error::NoEntry)
+    }
+
+    fn delete_credential(&self) -> keyring_core::Result<()> {
+        Err(keyring_core::Error::NoEntry)
+    }
+
+    fn get_credential(
+        &self,
+    ) -> keyring_core::Result<Option<std::sync::Arc<keyring_core::Credential>>> {
+        Err(keyring_core::Error::NoEntry)
+    }
+
+    fn get_specifiers(&self) -> Option<(String, String)> {
+        None
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// The thread that wrote the [`Unordered`] credential, and what it wrote.
+#[cfg(test)]
+static UNORDERED: std::sync::Mutex<Option<(std::thread::ThreadId, Vec<u8>)>> =
+    std::sync::Mutex::new(None);
+
+/// A credential as the Windows store keeps one: a read on another thread than
+/// the write's may not see it yet.
+#[cfg(test)]
+#[derive(Debug)]
+struct Unordered;
+
+#[cfg(test)]
+impl keyring_core::api::CredentialApi for Unordered {
+    fn set_secret(&self, secret: &[u8]) -> keyring_core::Result<()> {
+        *UNORDERED.lock().unwrap() = Some((std::thread::current().id(), secret.to_vec()));
+        Ok(())
+    }
+
+    fn get_secret(&self) -> keyring_core::Result<Vec<u8>> {
+        match &*UNORDERED.lock().unwrap() {
+            Some((writer, secret)) if *writer == std::thread::current().id() => Ok(secret.clone()),
+            _ => Err(keyring_core::Error::NoEntry),
+        }
+    }
+
+    fn delete_credential(&self) -> keyring_core::Result<()> {
+        Err(keyring_core::Error::NoEntry)
+    }
+
+    fn get_credential(
+        &self,
+    ) -> keyring_core::Result<Option<std::sync::Arc<keyring_core::Credential>>> {
+        Err(keyring_core::Error::NoEntry)
+    }
+
+    fn get_specifiers(&self) -> Option<(String, String)> {
+        None
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// A credential behind an unlock prompt nobody answers.
+#[cfg(test)]
+#[derive(Debug)]
+struct Hanging;
+
+#[cfg(test)]
+impl Hanging {
+    fn wait<T>() -> keyring_core::Result<T> {
+        std::thread::sleep(std::time::Duration::from_secs(3600));
+        Err(keyring_core::Error::NoEntry)
+    }
+}
+
+#[cfg(test)]
+impl keyring_core::api::CredentialApi for Hanging {
+    fn set_secret(&self, _: &[u8]) -> keyring_core::Result<()> {
+        Self::wait()
+    }
+
+    fn get_secret(&self) -> keyring_core::Result<Vec<u8>> {
+        Self::wait()
+    }
+
+    fn delete_credential(&self) -> keyring_core::Result<()> {
+        Self::wait()
+    }
+
+    fn get_credential(
+        &self,
+    ) -> keyring_core::Result<Option<std::sync::Arc<keyring_core::Credential>>> {
+        Self::wait()
+    }
+
+    fn get_specifiers(&self) -> Option<(String, String)> {
+        None
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
 }
 
 #[cfg(test)]
@@ -735,16 +1052,16 @@ name = "local"
                 & 0o777;
             assert_eq!(mode, 0o600, "connection file must be owner-only");
         }
-        let conns = load_connections().unwrap();
+        let conns = load_connections().unwrap().0;
         assert_eq!(conns.len(), 1);
         assert_eq!(conns[0].name, "test_db");
         assert_eq!(conns[0].url, "postgres://localhost/test");
 
         // --- delete removes the file ---
         save_connection("to_delete", "sqlite::memory:", None, None).unwrap();
-        assert_eq!(load_connections().unwrap().len(), 2);
+        assert_eq!(load_connections().unwrap().0.len(), 2);
         delete_connection("to_delete").unwrap();
-        assert_eq!(load_connections().unwrap().len(), 1);
+        assert_eq!(load_connections().unwrap().0.len(), 1);
 
         // --- save with password strips URL and stores in keyring ---
         save_connection(
@@ -761,7 +1078,7 @@ name = "local"
             "TOML should not contain plaintext password; got: {toml_content}"
         );
         // load splices the keyring password back into the URL.
-        let conns = load_connections().unwrap();
+        let conns = load_connections().unwrap().0;
         let conn = conns.iter().find(|c| c.name == "kr_test").unwrap();
         assert!(
             conn.url.contains("s3cret"),
@@ -771,7 +1088,7 @@ name = "local"
 
         // --- save without explicit password, URL has no password: unchanged ---
         save_connection("no_pw", "sqlite::memory:", None, None).unwrap();
-        let conns = load_connections().unwrap();
+        let conns = load_connections().unwrap().0;
         let conn = conns.iter().find(|c| c.name == "no_pw").unwrap();
         assert_eq!(conn.url, "sqlite::memory:");
 
@@ -784,7 +1101,7 @@ name = "local"
         .unwrap();
         let entry = keyring_core::Entry::new("sqeel", "splice_test").unwrap();
         entry.set_password("secretpw").unwrap();
-        let conns = load_connections().unwrap();
+        let conns = load_connections().unwrap().0;
         let conn = conns.iter().find(|c| c.name == "splice_test").unwrap();
         assert!(
             conn.url.contains("secretpw"),
@@ -805,7 +1122,7 @@ name = "local"
             !toml_content.contains("hunter2"),
             "TOML should not contain password after migration; got: {toml_content}"
         );
-        let conns = load_connections().unwrap();
+        let conns = load_connections().unwrap().0;
         let conn = conns.iter().find(|c| c.name == "migrate_me").unwrap();
         assert!(
             conn.url.contains("hunter2"),
@@ -833,6 +1150,410 @@ name = "local"
         );
     }
 
+    /// Make the next keyring call for `name` fail, as a locked or absent
+    /// keyring does.
+    fn fail_next_keyring_call(name: &str) {
+        let entry = keyring_core::Entry::new("sqeel", name).unwrap();
+        let cred: &keyring_core::mock::Cred = entry.as_any().downcast_ref().unwrap();
+        cred.set_error(keyring_core::Error::NoStorageAccess("locked".into()));
+    }
+
+    fn conn_file(dir: &Path, name: &str) -> String {
+        std::fs::read_to_string(dir.join("conns").join(format!("{name}.toml"))).unwrap()
+    }
+
+    #[test]
+    fn a_password_is_read_back_on_the_thread_that_wrote_it() {
+        install_mock_keyring();
+        let (_guard, _dir) = lock_conns_dir();
+
+        let storage = save_connection(
+            "unordered",
+            "postgres://alice@dbhost/db",
+            Some("s3cret"),
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(storage, PasswordStorage::Keyring);
+    }
+
+    #[test]
+    fn a_run_that_uses_one_connection_asks_about_and_warns_of_no_other() {
+        install_mock_keyring();
+        let (_guard, dir) = lock_conns_dir();
+        for name in ["only_this", "only_other"] {
+            save_connection(name, "postgres://alice@dbhost/db", Some("s3cret"), None).unwrap();
+        }
+        std::fs::write(dir.join("conns").join("only_broken.toml"), "url = ").unwrap();
+        fail_next_keyring_call("only_other");
+
+        let (conns, warnings) = load_connections_for(Some("only_this")).unwrap();
+
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let url = |name: &str| conns.iter().find(|c| c.name == name).unwrap().url.clone();
+        assert!(url("only_this").contains(":s3cret@"));
+        assert!(!url("only_other").contains("s3cret"));
+
+        // A name that was not read keeps the warnings: one of them may say why.
+        let (_, warnings) = load_connections_for(Some("only_broken")).unwrap();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+    }
+
+    #[test]
+    fn a_rename_that_cannot_remove_the_original_says_so() {
+        install_mock_keyring();
+        let (_guard, dir) = lock_conns_dir();
+        // A directory where the file should be cannot be removed as one.
+        std::fs::create_dir_all(dir.join("conns").join("stuck.toml")).unwrap();
+
+        let (_, warning) = rename_connection(
+            "stuck",
+            "moved",
+            "postgres://alice@dbhost/db",
+            Some("s3cret"),
+            None,
+        )
+        .unwrap();
+
+        let warning = warning.expect("a warning");
+        assert!(
+            warning.contains("`stuck` could not be removed"),
+            "{warning}"
+        );
+        assert!(dir.join("conns").join("moved.toml").is_file());
+    }
+
+    #[test]
+    fn a_keyring_call_that_is_slow_to_answer_is_reported() {
+        use std::sync::atomic::AtomicUsize;
+        static REPORTED: AtomicUsize = AtomicUsize::new(0);
+        install_mock_keyring();
+        // Longer than a call goes unanswered before it is reported.
+        password::set_keyring_timeout(std::time::Duration::from_millis(1500));
+        set_keyring_wait_hook(Some(|| {
+            REPORTED.fetch_add(1, Ordering::Relaxed);
+        }));
+
+        delete_keyring_entry("answers_at_once").unwrap();
+        assert_eq!(REPORTED.load(Ordering::Relaxed), 0);
+
+        assert!(delete_keyring_entry("hangs_reported").is_err());
+        assert_eq!(REPORTED.load(Ordering::Relaxed), 1);
+
+        // Nothing is waited for once the store is given up on.
+        assert!(delete_keyring_entry("answers_at_once").is_err());
+        assert_eq!(REPORTED.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn a_file_is_left_alone_when_its_replacement_cannot_be_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("kept.toml");
+        std::fs::write(&path, "old").unwrap();
+        // Take the names the temporary file could get: the error that follows
+        // is not one that writing in place gets round.
+        for sequence in 0..1000 {
+            let name = format!(".kept.toml.{}.{sequence}.tmp", std::process::id());
+            std::fs::write(dir.path().join(name), "").unwrap();
+        }
+
+        assert!(write_private(&path, b"new").is_err());
+
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
+    }
+
+    #[test]
+    fn a_failed_rename_keeps_the_new_content_until_it_is_written() {
+        use std::io::{Error, ErrorKind};
+        let dir = tempfile::tempdir().unwrap();
+        let temporary = dir.path().join("new.tmp");
+        let target = dir.path().join("target.toml");
+        let unwritable = dir.path().join("missing").join("target.toml");
+        let refused = || Error::from(ErrorKind::PermissionDenied);
+
+        std::fs::write(&temporary, "new").unwrap();
+        let err = after_failed_rename(refused(), &temporary, &unwritable, b"new").unwrap_err();
+        assert!(
+            err.to_string().contains(&temporary.display().to_string()),
+            "{err}"
+        );
+        assert_eq!(std::fs::read_to_string(&temporary).unwrap(), "new");
+
+        after_failed_rename(refused(), &temporary, &target, b"new").unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "new");
+        assert!(!temporary.exists());
+
+        std::fs::write(&temporary, "newer").unwrap();
+        let full = Error::from(ErrorKind::StorageFull);
+        assert!(after_failed_rename(full, &temporary, &target, b"newer").is_err());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "new");
+        assert!(!temporary.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_in_a_directory_that_takes_no_new_one_is_still_written() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("out.sql");
+        std::fs::write(&path, "old").unwrap();
+        let mode = |mode| std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(dir.path(), mode(0o500)).unwrap();
+
+        let written = write_private(&path, b"new");
+
+        std::fs::set_permissions(dir.path(), mode(0o700)).unwrap();
+        written.unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
+        let kept = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(kept & 0o777, 0o600);
+    }
+
+    #[test]
+    fn a_password_the_keyring_refuses_is_kept_in_the_file() {
+        install_mock_keyring();
+        let (_guard, dir) = lock_conns_dir();
+
+        fail_next_keyring_call("refused");
+        let storage = save_connection(
+            "refused",
+            "postgres://alice@dbhost/db",
+            Some("s3cret"),
+            None,
+        )
+        .unwrap();
+
+        let PasswordStorage::File { path, reason } = storage else {
+            panic!("expected the file fallback, got {storage:?}");
+        };
+        assert_eq!(path, dir.join("conns").join("refused.toml"));
+        assert!(reason.contains("locked"), "{reason}");
+        assert!(!reason.contains("s3cret"), "{reason}");
+        let content = conn_file(dir, "refused");
+        assert!(content.contains("alice:s3cret@dbhost"), "{content}");
+    }
+
+    #[test]
+    fn a_password_that_cannot_be_read_back_is_not_removed() {
+        install_mock_keyring();
+        let (_guard, dir) = lock_conns_dir();
+
+        let storage = save_connection(
+            "forgets_save",
+            "postgres://alice@dbhost/db",
+            Some("s3cret"),
+            None,
+        )
+        .unwrap();
+        assert!(matches!(storage, PasswordStorage::File { .. }));
+        assert!(conn_file(dir, "forgets_save").contains("s3cret"));
+
+        let original = "url = \"postgres://bob:hunter2@dbhost/db\"\n";
+        std::fs::write(dir.join("conns").join("forgets_migrate.toml"), original).unwrap();
+        let result = migrate_connection_to_keyring("forgets_migrate").unwrap();
+        let MigrationResult::KeyringFailed(reason) = result else {
+            panic!("expected a failure, got {result:?}");
+        };
+        assert!(!reason.contains("hunter2"), "{reason}");
+        assert_eq!(conn_file(dir, "forgets_migrate"), original);
+    }
+
+    #[test]
+    fn a_password_for_a_url_naming_no_user_stays_in_the_file() {
+        install_mock_keyring();
+        let (_guard, dir) = lock_conns_dir();
+
+        let storage =
+            save_connection("userless", "postgres://dbhost/db", Some("s3cret"), None).unwrap();
+
+        assert!(matches!(storage, PasswordStorage::File { .. }));
+        assert!(conn_file(dir, "userless").contains(":s3cret@dbhost"));
+    }
+
+    #[test]
+    fn a_password_for_a_file_database_is_refused_not_dropped() {
+        install_mock_keyring();
+        let (_guard, dir) = lock_conns_dir();
+
+        let err = save_connection("filedb", "sqlite::memory:", Some("s3cret"), None).unwrap_err();
+
+        assert!(!err.to_string().contains("s3cret"), "{err}");
+        assert!(!dir.join("conns").join("filedb.toml").exists());
+    }
+
+    #[test]
+    fn renaming_moves_a_password_only_the_keyring_holds() {
+        install_mock_keyring();
+        let (_guard, _dir) = lock_conns_dir();
+        save_connection("move_from", "mysql://user@host/db", Some("topsecret"), None).unwrap();
+
+        let (storage, warning) =
+            rename_connection("move_from", "move_to", "mysql://user@host/db", None, None).unwrap();
+
+        assert_eq!(storage, PasswordStorage::Keyring);
+        assert_eq!(warning, None);
+        assert_eq!(keyring_password("move_to").unwrap().unwrap(), "topsecret");
+        assert_eq!(keyring_password("move_from").unwrap(), None);
+    }
+
+    #[test]
+    fn renaming_keeps_a_keyring_entry_it_cannot_read() {
+        install_mock_keyring();
+        let (_guard, _dir) = lock_conns_dir();
+        save_connection(
+            "stuck_from",
+            "mysql://user@host/db",
+            Some("topsecret"),
+            None,
+        )
+        .unwrap();
+
+        fail_next_keyring_call("stuck_from");
+        let (_, warning) =
+            rename_connection("stuck_from", "stuck_to", "mysql://user@host/db", None, None)
+                .unwrap();
+
+        let warning = warning.expect("the user must be told");
+        assert!(warning.contains("stuck_from"), "{warning}");
+        assert_eq!(
+            keyring_password("stuck_from").unwrap().unwrap(),
+            "topsecret"
+        );
+    }
+
+    #[test]
+    fn renaming_to_another_case_keeps_the_connection() {
+        install_mock_keyring();
+        let (_guard, dir) = lock_conns_dir();
+        save_connection("cased", "mysql://user@host/db", Some("topsecret"), None).unwrap();
+
+        rename_connection("cased", "Cased", "mysql://user@host/db", None, None).unwrap_err();
+
+        assert!(dir.join("conns").join("cased.toml").exists());
+        assert_eq!(keyring_password("cased").unwrap().unwrap(), "topsecret");
+    }
+
+    #[test]
+    fn deleting_says_when_the_keyring_entry_stays() {
+        install_mock_keyring();
+        let (_guard, _dir) = lock_conns_dir();
+        save_connection("left", "mysql://user@host/db", Some("topsecret"), None).unwrap();
+
+        fail_next_keyring_call("left");
+        let warning = delete_connection("left")
+            .unwrap()
+            .expect("the user must be told");
+
+        assert!(warning.contains("left"), "{warning}");
+        assert!(!warning.contains("topsecret"), "{warning}");
+    }
+
+    #[test]
+    fn a_broken_connection_file_is_reported_and_the_rest_load() {
+        install_mock_keyring();
+        let (_guard, dir) = lock_conns_dir();
+        save_connection("good", "sqlite::memory:", None, None).unwrap();
+        std::fs::write(
+            dir.join("conns").join("broken.toml"),
+            "url = \"postgres://bob:hunter2@dbhost/db\n",
+        )
+        .unwrap();
+
+        let (conns, warnings) = load_connections().unwrap();
+
+        assert_eq!(conns.len(), 1);
+        assert_eq!(conns[0].name, "good");
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("broken.toml"), "{warnings:?}");
+        assert!(!warnings[0].contains("hunter2"), "{warnings:?}");
+    }
+
+    #[test]
+    fn a_keyring_failure_on_load_is_reported() {
+        install_mock_keyring();
+        let (_guard, _dir) = lock_conns_dir();
+        save_connection(
+            "locked_load",
+            "mysql://user@host/db",
+            Some("topsecret"),
+            None,
+        )
+        .unwrap();
+
+        fail_next_keyring_call("locked_load");
+        let (conns, warnings) = load_connections().unwrap();
+
+        assert_eq!(conns[0].url, "mysql://user@host/db");
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("locked_load"), "{warnings:?}");
+        assert!(warnings[0].contains("platform storage"), "{warnings:?}");
+    }
+
+    #[test]
+    fn a_keyring_that_never_answers_times_out_and_is_left_alone() {
+        install_mock_keyring();
+        let (_guard, dir) = lock_conns_dir();
+        password::set_keyring_timeout(std::time::Duration::from_millis(50));
+
+        let storage = save_connection(
+            "hangs_save",
+            "postgres://alice@dbhost/db",
+            Some("s3cret"),
+            None,
+        )
+        .unwrap();
+        let PasswordStorage::File { reason, .. } = storage else {
+            panic!("expected the file fallback, got {storage:?}");
+        };
+        assert!(reason.contains("no answer in time"), "{reason}");
+        assert!(conn_file(dir, "hangs_save").contains("alice:s3cret@dbhost"));
+
+        // A store that would answer is not asked any more.
+        let original = "url = \"postgres://bob:hunter2@dbhost/db\"\n";
+        std::fs::write(dir.join("conns").join("after_hang.toml"), original).unwrap();
+        let result = migrate_connection_to_keyring("after_hang").unwrap();
+        assert!(matches!(result, MigrationResult::KeyringFailed(_)));
+        assert_eq!(conn_file(dir, "after_hang"), original);
+        let entry = keyring_core::Entry::new("sqeel", "after_hang").unwrap();
+        assert!(matches!(
+            entry.get_password(),
+            Err(keyring_core::Error::NoEntry)
+        ));
+    }
+
+    /// A file open for reading keeps the old content: the new one replaces the
+    /// file instead of truncating it.
+    #[cfg(unix)]
+    #[test]
+    fn write_private_replaces_the_file_and_follows_a_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real.toml");
+        let link = dir.path().join("link.toml");
+        write_private(&real, b"old").unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let reader = std::fs::File::open(&real).unwrap();
+
+        write_private(&link, b"new").unwrap();
+
+        assert_eq!(std::io::read_to_string(reader).unwrap(), "old");
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "new");
+        assert!(link.symlink_metadata().unwrap().is_symlink());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn debug_output_holds_no_password() {
+        let conn = ConnectionConfig {
+            url: "postgres://bob:hunter2@dbhost/db".to_string(),
+            name: "prod".to_string(),
+            tls: None,
+        };
+        let shown = format!("{conn:?}");
+        assert!(!shown.contains("hunter2"), "{shown}");
+        assert!(shown.contains("bob:***@dbhost"), "{shown}");
+    }
+
     #[test]
     fn inline_password_roundtrip_percent_decodes() {
         install_mock_keyring();
@@ -850,7 +1571,7 @@ name = "local"
             "keyring must store the decoded password"
         );
 
-        let conns = load_connections().unwrap();
+        let conns = load_connections().unwrap().0;
         let conn = conns.iter().find(|c| c.name == "pct").unwrap();
         assert_eq!(
             conn.url, "postgres://alice:p%40ss@dbhost/db",
@@ -860,7 +1581,7 @@ name = "local"
 
         // A second save/load cycle must not accumulate encoding.
         save_connection("pct", &conn.url, None, None).unwrap();
-        let conns = load_connections().unwrap();
+        let conns = load_connections().unwrap().0;
         let conn = conns.iter().find(|c| c.name == "pct").unwrap();
         assert_eq!(conn.url, "postgres://alice:p%40ss@dbhost/db");
 
@@ -874,7 +1595,7 @@ name = "local"
         assert_eq!(result, MigrationResult::Migrated);
         let entry = keyring_core::Entry::new("sqeel", "migrate_pct").unwrap();
         assert_eq!(entry.get_password().unwrap(), "p@ss");
-        let conns = load_connections().unwrap();
+        let conns = load_connections().unwrap().0;
         let conn = conns.iter().find(|c| c.name == "migrate_pct").unwrap();
         assert_eq!(conn.url, "postgres://bob:p%40ss@dbhost/db");
     }

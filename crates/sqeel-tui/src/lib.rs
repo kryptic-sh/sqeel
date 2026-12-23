@@ -164,7 +164,7 @@ use sqeel_config::TlsVerifyMode;
 use sqeel_core::{
     AppState,
     completion_ctx::{self, CompletionCtx},
-    config::load_main_config,
+    config::{KEYRING_WAITING, keyring_available, load_main_config},
     highlight::{
         Dialect, Highlighter, first_syntax_error, is_show_create, statement_at_byte,
         strip_sql_comments,
@@ -367,6 +367,24 @@ fn text_field_view(field: &TextFieldEditor) -> TextInput {
     TextInput {
         text: field.text(),
         cursor: field.cursor().1,
+    }
+}
+
+/// A change to a saved connection that asks the keyring. It runs after the
+/// frame saying that sqeel is waiting has been drawn.
+enum KeyringAction {
+    SaveConnection,
+    DeleteConnection,
+    MigrateSecrets,
+}
+
+/// Arm or commit the switcher's delete, reporting a failure in the results pane.
+fn delete_connection_or_report(state: &Mutex<AppState>) {
+    if let Err(e) = AppState::delete_selected_connection_unlocked(state) {
+        state
+            .lock()
+            .unwrap()
+            .set_error(format!("Delete failed: {e}"));
     }
 }
 
@@ -731,6 +749,7 @@ async fn run_loop(
     // swallow, so the next iteration processes it instead of calling
     // `event::read` again.
     let mut pending_event: Option<Event> = None;
+    let mut keyring_action: Option<KeyringAction> = None;
     // Last cursor shape sent to the terminal. Each `SetCursorStyle`
     // emit is an ANSI escape → blocking write to stdout; skip it when
     // the shape hasn't changed since the last draw.
@@ -1576,6 +1595,12 @@ async fn run_loop(
         }
         last_pending_loads = pending_loads;
 
+        // Without a store nothing waits.
+        if keyring_action.is_some() && keyring_available() {
+            state.lock().unwrap().notice = Some(KEYRING_WAITING.to_string());
+            needs_redraw = true;
+        }
+
         if needs_redraw {
             // Only the two things that can't be referenced directly
             // (need the state lock or a type adapt) get snapshotted;
@@ -1662,6 +1687,34 @@ async fn run_loop(
                 last_cursor_shape = Some(shape);
             }
             last_terminal_size = terminal.size()?;
+        }
+
+        if let Some(action) = keyring_action.take() {
+            // The action leaves a notice of its own, or none.
+            state.lock().unwrap().notice = None;
+            match action {
+                KeyringAction::SaveConnection => {
+                    if let Err(e) = AppState::save_new_connection_unlocked(&state) {
+                        // Surface validation / save failure inside the popup
+                        // itself — the results pane is for query output, not
+                        // connection-form feedback.
+                        state.lock().unwrap().add_connection_error = Some(format!("{e}"));
+                    }
+                }
+                KeyringAction::DeleteConnection => delete_connection_or_report(&state),
+                KeyringAction::MigrateSecrets => {
+                    for (text, kind) in run_migrate_secrets() {
+                        toast(&mut toasts, kind, text);
+                    }
+                }
+            }
+            // What was typed while sqeel waited was aimed at the screen from
+            // before: a second `dd` would delete the next connection.
+            while event::poll(Duration::ZERO)? {
+                event::read()?;
+            }
+            event_triggered_redraw = true;
+            continue;
         }
 
         let mut ev = if let Some(e) = pending_event.take() {
@@ -1766,10 +1819,7 @@ async fn run_loop(
                 let schema_width = (area.width * 15 / 100).max(30);
                 let show_results = state.lock().unwrap().has_results();
                 let editor_ratio = state.lock().unwrap().editor_ratio;
-                let s = state.lock().unwrap();
-                let bottom_rows = 1 + (!s.lsp_available) as u16;
-                drop(s);
-                let main_height = area.height.saturating_sub(bottom_rows);
+                let main_height = area.height.saturating_sub(last_draw_areas.bottom_rows);
                 let editor_height = if show_results {
                     (main_height as f32 * editor_ratio) as u16
                 } else {
@@ -2087,6 +2137,12 @@ async fn run_loop(
                 }
             }
             Event::Key(key) => {
+                // Windows reports releases too: acting on one runs a binding
+                // twice. Repeats of a held key still count.
+                if key.kind == crossterm::event::KeyEventKind::Release {
+                    continue;
+                }
+                state.lock().unwrap().dismiss_messages();
                 // Hover popups (both text and table forms) capture
                 // focus and live until Esc; no auto-dismiss here.
                 // Ctrl-C while a query / batch is running cancels the
@@ -2619,10 +2675,7 @@ async fn run_loop(
                                         // query dispatched — results pane is the feedback
                                     }
                                 } else if c == "migrate-secrets" {
-                                    let msgs = run_migrate_secrets();
-                                    for (text, kind) in msgs {
-                                        toast(&mut toasts, kind, text);
-                                    }
+                                    keyring_action = Some(KeyringAction::MigrateSecrets);
                                 } else {
                                     toast(
                                         &mut toasts,
@@ -3185,13 +3238,7 @@ async fn run_loop(
                                 // Enter on the VerifyMode toggle — toggle, don't save.
                                 state.lock().unwrap().add_connection_toggle_verify_mode();
                             } else {
-                                let mut s = state.lock().unwrap();
-                                if let Err(e) = s.save_new_connection() {
-                                    // Surface validation / save failure inside the
-                                    // popup itself — the results pane is for query
-                                    // output, not connection-form feedback.
-                                    s.add_connection_error = Some(format!("{e}"));
-                                }
+                                keyring_action = Some(KeyringAction::SaveConnection);
                             }
                         }
                         (KeyModifiers::NONE, KeyCode::Backspace) => {
@@ -3250,16 +3297,21 @@ async fn run_loop(
                             state.lock().unwrap().open_edit_connection();
                         }
                         (KeyModifiers::NONE, KeyCode::Char('d')) => {
-                            let result = state.lock().unwrap().delete_selected_connection();
-                            if let Err(e) = result {
-                                state
-                                    .lock()
-                                    .unwrap()
-                                    .set_error(format!("Delete failed: {e}"));
+                            // A second press commits, which asks the keyring.
+                            if state.lock().unwrap().connection_delete_armed.is_some() {
+                                keyring_action = Some(KeyringAction::DeleteConnection);
+                            } else {
+                                delete_connection_or_report(&state);
                             }
                         }
                         (KeyModifiers::NONE, KeyCode::Enter) => {
-                            state.lock().unwrap().confirm_connection_switch();
+                            // Enter on an armed delete commits it.
+                            let armed = state.lock().unwrap().connection_delete_armed.is_some();
+                            if armed {
+                                keyring_action = Some(KeyringAction::DeleteConnection);
+                            } else {
+                                state.lock().unwrap().confirm_connection_switch();
+                            }
                         }
                         _ => {
                             // Any other key disarms an in-flight delete

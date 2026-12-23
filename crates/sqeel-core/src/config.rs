@@ -6,10 +6,13 @@ use serde::{Deserialize, Serialize};
 // (`sqeel_core::config::MainConfig`, `sqeel_core::config::ConnectionConfig`, etc.)
 // continue to work without any changes.
 pub use sqeel_config::{
-    ConnectionConfig, DEFAULTS_TOML, EditorConfig, KeybindingMode, MainConfig, MigrationResult,
-    PgpassEntry, TlsConfig, config_dir, delete_connection, delete_keyring_entry, load_connections,
-    load_main_config, load_pgpass, migrate_connection_to_keyring, save_connection,
-    set_config_dir_override,
+    ConnectionConfig, DEFAULTS_TOML, EditorConfig, KEYRING_WAITING, KeybindingMode, MainConfig,
+    MigrationResult, PasswordStorage, PgpassEntry, TlsConfig, config_dir, connection_names,
+    delete_connection, delete_keyring_entry, keyring_available, keyring_call, keyring_password,
+    load_connection_files, load_connections, load_connections_for, load_main_config, load_pgpass,
+    migrate_connection_to_keyring, rename_connection, save_connection, set_config_dir_override,
+    set_keyring_unavailable, set_keyring_wait_hook, split_url_password, url_names_user,
+    url_with_password,
 };
 
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
@@ -128,6 +131,9 @@ fn load_session_inner() -> Option<Session> {
 }
 
 /// Load full session data (connection name + schema cursor).
+///
+/// Releases up to 0.8.0 named a connection opened by URL after the URL, so a
+/// password in a saved name is masked.
 pub fn load_session_data() -> SessionData {
     let Some(s) = load_session_inner() else {
         return SessionData::default();
@@ -136,14 +142,23 @@ pub fn load_session_data() -> SessionData {
         connection: if s.connection.is_empty() {
             None
         } else {
-            Some(s.connection)
+            Some(crate::state::mask_connection_name(&s.connection))
         },
         schema_cursor: s.schema_cursor,
         schema_cursor_path: s.schema_cursor_path,
         schema_expanded_paths: s.schema_expanded_paths,
         focus: s.focus,
         schema_search: s.schema_search,
-        tab_cursors: s.tab_cursors,
+        tab_cursors: s
+            .tab_cursors
+            .into_iter()
+            .map(|mut tab| {
+                tab.connection = tab
+                    .connection
+                    .map(|name| crate::state::mask_connection_name(&name));
+                tab
+            })
+            .collect(),
         active_tab: s.active_tab,
         result_tabs: s.result_tabs,
         active_result_tab: s.active_result_tab,

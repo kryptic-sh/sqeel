@@ -35,15 +35,18 @@ println!("leader: {:?}", cfg.editor.leader_key);
 ```rust
 use sqeel_config::{load_connections, save_connection, delete_connection};
 
-// List all saved connections.
-for conn in load_connections()? {
+// List all saved connections; `warnings` says what could not be read.
+let (connections, warnings) = load_connections()?;
+for conn in connections {
     println!("{}: {}", conn.name, conn.url);
 }
 
 // Add or update a connection (file: ~/.config/sqeel/conns/<name>.toml).
+// A password goes to the store registered with
+// `keyring_core::set_default_store`; the result says where it went.
 save_connection("local", "postgres://localhost/mydb", None, None)?;
 
-// Remove a connection.
+// Remove a connection. `Some(warning)` when its keyring entry could not be.
 delete_connection("local")?;
 ```
 

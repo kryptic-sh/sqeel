@@ -1,16 +1,25 @@
+mod keyring_store;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use clap::Parser;
 use sqeel_core::{
     AppState,
-    config::{load_connections, load_main_config, load_session_data, save_session},
+    config::{
+        ConnectionConfig, KEYRING_WAITING, TlsConfig, load_connection_files, load_connections_for,
+        load_main_config, load_session_data, save_session, set_keyring_wait_hook,
+        split_url_password,
+    },
     db::DbConnection,
     ddl::parse_ddl,
     persistence::{load_result_for, sanitize_conn_slug},
     schema::SchemaNode,
     state::cell_display,
-    state::{QueryRequest, ResultsPane, ResultsTab, SchemaLoadRequest, mask_db_url_password},
+    state::{
+        QueryRequest, ResultsPane, ResultsTab, SchemaLoadRequest, mask_connection_name,
+        mask_db_url_password,
+    },
 };
 
 /// Map C0/C1 control characters and DEL to printable glyphs so a DB cell
@@ -176,7 +185,8 @@ struct Args {
     /// and `~/.local/share/sqeel`, pre-seeded with a `sample` SQLite
     /// connection backed by a temp DB and a sample SQL buffer that
     /// creates a `users` table. Useful for trying sqeel without
-    /// touching your real config or for end-to-end tests.
+    /// touching your real config or for end-to-end tests. Passwords
+    /// saved in a sandbox stay in its files, not in the OS keyring.
     #[arg(long)]
     sandbox: bool,
 
@@ -256,6 +266,8 @@ enum OutputFormat {
 
 fn main() -> anyhow::Result<()> {
     let mut args = Args::parse();
+    // A URL passed as a name would reach the screen and the session file.
+    args.connection = args.connection.map(|name| mask_connection_name(&name));
     // Packaging helpers: emit completions / man page and exit before any
     // config, sandbox, or connection work happens.
     if let Some(shell) = args.completions {
@@ -283,6 +295,16 @@ fn main() -> anyhow::Result<()> {
     } else {
         None
     };
+    // `-e` with a URL from elsewhere than a saved connection needs no saved
+    // password, and must not wait on a keyring prompt.
+    let skip_keyring =
+        !args.execute.is_empty() && (args.url.is_some() || args.connection.is_none());
+    // A sandbox must not reach the real keyring: its entries are keyed by
+    // connection name, so it would overwrite and delete real passwords.
+    if !args.sandbox && !skip_keyring {
+        set_keyring_wait_hook(Some(|| eprintln!("sqeel: {KEYRING_WAITING}")));
+        keyring_store::register();
+    }
     let state = AppState::new();
     state.lock().unwrap().debug_mode = args.debug;
 
@@ -291,13 +313,30 @@ fn main() -> anyhow::Result<()> {
     // `mouse_scroll_lines = 0`), or a non-single-char `leader_key` should
     // exit with the field-named diagnostic from `hjkl-config`.
     let main_config = load_main_config()?;
-    let conns = load_connections().unwrap_or_default();
+    let loaded = if skip_keyring {
+        load_connection_files()
+    } else {
+        // `-e` uses only the connection it names.
+        let only = (!args.execute.is_empty())
+            .then_some(args.connection.as_deref())
+            .flatten();
+        load_connections_for(only)
+    };
+    let (conns, load_warnings) = loaded.unwrap_or_else(|e| {
+        (
+            Vec::new(),
+            vec![format!("Saved connections were not loaded: {e}")],
+        )
+    });
 
     // ── Headless mode ────────────────────────────────────────────────────
     // `-e` runs the given SQL and exits without ever starting the TUI.
     // $DATABASE_URL is used without prompting here — headless runs are
     // scripts/pipes, not interactive sessions.
     if !args.execute.is_empty() {
+        for warning in &load_warnings {
+            eprintln!("sqeel: {warning}");
+        }
         let url = args
             .url
             .clone()
@@ -309,18 +348,16 @@ fn main() -> anyhow::Result<()> {
             .or_else(|| std::env::var("DATABASE_URL").ok().filter(|v| !v.is_empty()));
         let Some(url) = url else {
             eprintln!("sqeel -e: no connection — pass --url, --connection, or set $DATABASE_URL");
+            if let Some(root) = &sandbox_root {
+                cleanup_sandbox(root);
+            }
             std::process::exit(2);
         };
-        let tls = args
-            .connection
-            .as_ref()
-            .and_then(|n| conns.iter().find(|c| c.name == *n))
-            .or_else(|| conns.iter().find(|c| c.url == url))
-            .and_then(|c| c.tls.clone());
+        let tls = saved_tls(&conns, args.connection.as_deref(), &url);
         let rt = tokio::runtime::Runtime::new()?;
         let code = rt.block_on(run_headless(
             &url,
-            tls.as_ref(),
+            tls,
             &args.execute,
             args.format,
             main_config.editor.default_row_limit,
@@ -353,6 +390,9 @@ fn main() -> anyhow::Result<()> {
         let mut s = state.lock().unwrap();
         s.apply_editor_config(&main_config.editor);
         s.set_available_connections(conns.clone());
+        if !load_warnings.is_empty() {
+            s.notice = Some(load_warnings.join(". "));
+        }
         // First-run UX: with no connections on disk and none passed
         // on the CLI, drop the user straight into the add-connection
         // form so the launch isn't a blank TUI. When ~/.pgpass entries
@@ -609,6 +649,8 @@ fn main() -> anyhow::Result<()> {
         }
     });
 
+    // The TUI draws its own message: a line on stderr would land on its screen.
+    set_keyring_wait_hook(None);
     sqeel_tui::run(state.clone(), !args.no_splash)?;
 
     // Sandbox-cleanup prompt. The TUI has surrendered the terminal,
@@ -844,6 +886,32 @@ fn saved_ref_from_tab(t: &ResultsTab) -> Option<sqeel_core::config::SavedResultR
     }
 }
 
+/// The TLS settings `-e` applies to `url`: those of the connection `name`, else
+/// of the saved connection `url` goes to, whichever of the two holds its
+/// password.
+fn saved_tls<'a>(
+    conns: &'a [ConnectionConfig],
+    name: Option<&str>,
+    url: &str,
+) -> Option<&'a TlsConfig> {
+    let bare = split_url_password(url).0;
+    conns
+        .iter()
+        .find(|c| Some(c.name.as_str()) == name)
+        .or_else(|| conns.iter().find(|c| split_url_password(&c.url).0 == bare))
+        .and_then(|c| c.tls.as_ref())
+}
+
+/// The name `url` goes by: the saved connection's, else the URL with its
+/// passwords masked. The name reaches the screen, the session file, the history
+/// and the results directory.
+fn connection_name(conns: &[ConnectionConfig], url: &str) -> String {
+    conns
+        .iter()
+        .find(|c| c.url == url)
+        .map_or_else(|| mask_db_url_password(url), |c| c.name.clone())
+}
+
 async fn connect_and_spawn(
     state: &Arc<std::sync::Mutex<AppState>>,
     url: &str,
@@ -860,12 +928,7 @@ async fn connect_and_spawn(
         Ok(conn) => {
             {
                 let mut s = state.lock().unwrap();
-                let conn_name = s
-                    .available_connections
-                    .iter()
-                    .find(|c| c.url == url)
-                    .map(|c| c.name.clone())
-                    .unwrap_or_else(|| conn.url.clone());
+                let conn_name = connection_name(&s.available_connections, url);
                 // Wipe any previous failure now that we're back online.
                 s.schema_connecting = false;
                 s.schema_connect_error = None;
@@ -1411,6 +1474,32 @@ mod cli_tests {
     use clap::CommandFactory;
 
     #[test]
+    fn tls_settings_follow_a_url_that_carries_the_password() {
+        let tls = TlsConfig {
+            ca_cert: Some(PathBuf::from("ca.pem")),
+            ..TlsConfig::default()
+        };
+        let conns = [ConnectionConfig {
+            name: "prod".into(),
+            url: "postgres://u@h/db".into(),
+            tls: Some(tls.clone()),
+        }];
+
+        assert_eq!(
+            saved_tls(&conns, None, "postgres://u:s3cret@h/db"),
+            Some(&tls)
+        );
+        assert_eq!(
+            saved_tls(&conns, None, "postgres://u:s3cret@other/db"),
+            None
+        );
+        assert_eq!(
+            saved_tls(&conns, Some("prod"), "postgres://else/db"),
+            Some(&tls)
+        );
+    }
+
+    #[test]
     fn version_flag_returns_pkg_version() {
         let cmd = Args::command();
         let version = cmd.render_version();
@@ -1473,6 +1562,18 @@ mod cli_tests {
         let out = sanitize_cell(seq);
         assert!(!out.contains('\u{1b}'), "ESC survived: {out:?}");
         assert_eq!(out.chars().count(), seq.chars().count()); // width preserved
+    }
+
+    #[test]
+    fn a_connection_opened_by_url_is_not_named_after_its_password() {
+        for url in [
+            "postgres://u:s3cret@h/db",
+            "postgres://u@h/db?password=s3cret",
+        ] {
+            let name = connection_name(&[], url);
+            assert!(!name.contains("s3cret"), "{name}");
+            assert!(!sanitize_conn_slug(&name).contains("s3cret"), "{name}");
+        }
     }
 
     #[test]

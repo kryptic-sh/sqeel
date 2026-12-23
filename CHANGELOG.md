@@ -8,6 +8,68 @@ patch bumps.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking for library users:** `sqeel-config`'s `save_connection` returns a
+  `PasswordStorage` saying where the password went, and fails for a password on
+  a URL with no place for one; `load_connections` also returns warnings for the
+  user; `delete_connection` returns a warning when the keyring entry stays;
+  `delete_keyring_entry` returns a `Result`. `sqeel-core` re-exports all four.
+- Editing a connection shows its password in the masked Password field, not in
+  the URL. Emptying the field removes the password it showed. One sqeel could
+  not read (a locked keyring at startup) is not shown: saving keeps it, warns
+  that it still applies and sends it to the URL saved.
+- A message line above the status bar shows connection progress, the delete
+  confirmation and where a password was saved, until the next key press. The TUI
+  never showed them before.
+- The form refuses a name another connection has, in any case, instead of
+  overwriting it, and a rename that changes only the case of a name, which on
+  macOS and Windows deleted the connection.
+
+### Fixed
+
+- **Passwords are saved in the OS keyring** (Keychain, Credential Manager, or
+  Secret Service on Linux), which no release since 0.4.17 did. Where the keyring
+  does not take one, it is kept as plain text in the connection file and sqeel
+  says so; it is never dropped, and leaves a URL only after it was read back
+  from the keyring. `:migrate-secrets` works.
+  - If you typed a password in the Password field with an earlier release, it
+    was not saved: edit the connection (`e` in the switcher) and type it again.
+    The same applies if moving it there from the URL lost it.
+  - If a password is in a connection's URL, run `:migrate-secrets` to move it to
+    the keyring.
+  - Passwords are no longer trimmed of spaces, and a `%` in one is no longer
+    read as an escape.
+- Deleting or renaming a connection takes its keyring password with it, and says
+  when the keyring cannot be reached. A new or renamed connection without a
+  password drops any left in the keyring under its name.
+- A keyring that does not answer within 30 seconds is given up on instead of
+  hanging sqeel, and one that fails at startup is reported. sqeel says when it
+  is waiting for the keyring, and drops keys typed meanwhile.
+- On Windows, every key press was handled a second time on release: typed text
+  came out doubled, and one `d` deleted a connection.
+- A connection file that cannot be read is reported and no longer hides the
+  others.
+- Connection, session and result files are replaced as a whole, so a failed
+  write no longer leaves them empty or cut short.
+
+### Security
+
+- A connection opened with `--url` or `$DATABASE_URL` was named after the URL,
+  **password included**, in the status bar, `session.toml` and the name of its
+  results directory. The password is now masked. sqeel masks it in
+  `session.toml` as it reads it; **delete the old directory yourself**: look in
+  `~/.local/share/sqeel/results/` for a name holding the password, where special
+  characters appear as `_`. If others can read your home directory or its
+  backups, change a password that was in that name or in `session.toml`.
+- Passwords are masked in more places: `Debug` output of `ConnectionConfig` and
+  `PgpassEntry`, a `password` URL parameter, a password the URL spells with raw
+  spaces, the "unsupported URL scheme" error, and the error for a broken
+  connection file, which quoted the line holding the URL.
+- A password left in the keyring can no longer be sent to the server of a new
+  connection that reuses its name.
+- `--sandbox` never touches the OS keyring.
+
 ## [0.8.0] - 2026-12-23
 
 ### Changed

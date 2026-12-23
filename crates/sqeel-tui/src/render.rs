@@ -279,9 +279,20 @@ pub(crate) fn visual_selection_text<H: Host>(
     }
 }
 
-/// Desired terminal cursor shape after a draw. The TUI uses a thin vertical bar
-/// for any text-input context (insert mode, dialogs, schema search) and a thick
-/// block for editor normal mode, so cursors look consistent across the app.
+/// Rows the message line can take before the rest of a message is cut off.
+const MESSAGE_MAX_ROWS: usize = 4;
+
+/// `text` cut into rows of `width` characters for the message line, so that a
+/// long path is not lost off the right edge.
+fn message_rows(text: &str, width: u16) -> Vec<Line<'static>> {
+    let chars: Vec<char> = format!(" {}", text.replace('\n', " ")).chars().collect();
+    chars
+        .chunks(usize::from(width.max(1)))
+        .take(MESSAGE_MAX_ROWS)
+        .map(|row| Line::from(row.iter().collect::<String>()))
+        .collect()
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ToastKind {
     Error,
@@ -309,6 +320,9 @@ pub(crate) fn centered_rect(area: Rect, width: u16, height: u16) -> Rect {
     }
 }
 
+/// Desired terminal cursor shape after a draw. The TUI uses a thin vertical bar
+/// for any text-input context (insert mode, dialogs, schema search) and a thick
+/// block for editor normal mode, so cursors look consistent across the app.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum CursorShape {
     #[default]
@@ -327,6 +341,8 @@ pub(crate) struct DrawAreas {
     pub(crate) tab_bar: Rect,
     pub(crate) results: Option<Rect>,
     pub(crate) results_tab_bar: Option<Rect>,
+    /// Rows under the panes: status bar, LSP warning and message line.
+    pub(crate) bottom_rows: u16,
     pub(crate) cursor_shape: CursorShape,
     /// Upper bound for `help_scroll`: beyond this the bottom of the
     /// help overlay is already visible. Recomputed each frame from the
@@ -361,24 +377,24 @@ pub(crate) fn draw<H: Host>(
 
     let lsp_warn = !state.lsp_available;
 
-    // Always reserve 1 row for the status bar; optionally 1 more for LSP warning above it.
-    let (main_area, lsp_warn_area, status_area) = if lsp_warn {
-        let chunks = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([
-                Constraint::Min(1),
-                Constraint::Length(1),
-                Constraint::Length(1),
-            ])
-            .split(area);
-        (chunks[0], Some(chunks[1]), chunks[2])
-    } else {
-        let chunks = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([Constraint::Min(1), Constraint::Length(1)])
-            .split(area);
-        (chunks[0], None, chunks[1])
-    };
+    let notice = state.notice.as_deref();
+    let message = notice
+        .or(state.status_message.as_deref())
+        .map_or_else(Vec::new, |m| message_rows(m, area.width));
+
+    // Always reserve 1 row for the status bar; above it, rows for the message
+    // line and 1 for the LSP warning when there is one.
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Min(1),
+            Constraint::Length(message.len() as u16),
+            Constraint::Length(u16::from(lsp_warn)),
+            Constraint::Length(1),
+        ])
+        .split(area);
+    let (main_area, message_area, status_area) = (chunks[0], chunks[1], chunks[3]);
+    let lsp_warn_area = lsp_warn.then_some(chunks[2]);
 
     let outer_raw = Layout::default()
         .direction(Direction::Horizontal)
@@ -468,6 +484,7 @@ pub(crate) fn draw<H: Host>(
             None
         },
         results_tab_bar,
+        bottom_rows: area.height.saturating_sub(main_area.height),
         cursor_shape: CursorShape::Hidden,
         help_max_scroll: 0,
     };
@@ -566,6 +583,17 @@ pub(crate) fn draw<H: Host>(
             .map(|k| k.headline())
             .unwrap_or("Connection failed");
         draw_connect_error_popup(f, area, headline, err, name);
+    }
+
+    // Message line: a notice in the warning colours, else the status message.
+    if !message.is_empty() {
+        let u = ui();
+        let style = if notice.is_some() {
+            Style::default().fg(u.lsp_warn_fg).bg(u.lsp_warn_bg)
+        } else {
+            Style::default().fg(u.toast_info_fg).bg(u.toast_info_bg)
+        };
+        f.render_widget(Paragraph::new(message).style(style), message_area);
     }
 
     // LSP warning bar (above status bar)
@@ -3637,7 +3665,7 @@ pub(crate) fn draw_add_connection(
     } else if focused == AddConnectionField::Url {
         "URL: mysql:// postgres:// sqlite: duckdb::memory: duckdb:/path"
     } else {
-        "Password not saved. Use URL (plain) or ~/.pgpass (Postgres)"
+        "Password: OS keyring, or the connection file without one"
     };
     f.render_widget(
         Paragraph::new(hint_text).style(bg.add_modifier(Modifier::DIM)),
@@ -3911,5 +3939,93 @@ mod search_label_tests {
         // Case-sensitive by default: lowercase pattern matches nothing.
         let re_lower = regex::Regex::new("select").unwrap();
         assert_eq!(search_label_counts(&lines, &re_lower, 0, 0), (0, 0));
+    }
+}
+
+#[cfg(test)]
+mod message_line_tests {
+    use super::*;
+
+    /// The rows and pane areas of one frame drawn for `state`.
+    fn frame(state: &AppState) -> (Vec<String>, DrawAreas) {
+        let mut editor = Editor::new(
+            hjkl_buffer::View::new(),
+            hjkl_engine::types::DefaultHost::new(),
+            hjkl_engine::types::Options::default(),
+        );
+        let search = SchemaSearch::from_initial(None);
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        let mut areas = DrawAreas::default();
+        terminal
+            .draw(|f| {
+                areas = draw(
+                    f,
+                    state,
+                    &mut editor,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    false,
+                    &search,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    &[],
+                    false,
+                    false,
+                );
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let rows = (0..24)
+            .map(|y| (0..80).map(|x| buffer[(x, y)].symbol()).collect())
+            .collect();
+        (rows, areas)
+    }
+
+    #[test]
+    fn the_status_message_is_drawn() {
+        let state = AppState::new();
+        let mut s = state.lock().unwrap();
+        s.set_status("Delete `alpha`? d/Enter to confirm");
+
+        let (rows, _) = frame(&s);
+
+        assert!(
+            rows.iter().any(|r| r.contains("Delete `alpha`?")),
+            "{rows:#?}"
+        );
+    }
+
+    #[test]
+    fn the_message_rows_are_counted_under_the_panes() {
+        let state = AppState::new();
+        let mut s = state.lock().unwrap();
+        let without = frame(&s).1.bottom_rows;
+
+        s.notice = Some("x".repeat(100));
+
+        assert_eq!(frame(&s).1.bottom_rows, without + 2);
+    }
+
+    #[test]
+    fn a_long_notice_is_drawn_whole_over_the_status_message() {
+        let state = AppState::new();
+        let mut s = state.lock().unwrap();
+        s.set_status("Connected: alpha");
+        s.notice = Some(format!("{}END-OF-NOTICE", "x".repeat(100)));
+
+        let (rows, _) = frame(&s);
+
+        assert!(
+            rows.iter().any(|r| r.contains("END-OF-NOTICE")),
+            "{rows:#?}"
+        );
+        assert!(!rows.iter().any(|r| r.contains("Connected")), "{rows:#?}");
     }
 }

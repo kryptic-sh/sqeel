@@ -6,6 +6,39 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** `save_connection` returns `PasswordStorage`, and fails for a
+  password on a URL with no place for one.
+- **Breaking:** `load_connections` returns the connections and warnings for the
+  user, and loads the rest when a file cannot be read.
+- **Breaking:** `delete_connection` returns `Option<String>`, a warning when the
+  keyring entry could not be removed, and `delete_keyring_entry` returns a
+  `Result`.
+
+### Added
+
+- `rename_connection`, `load_connection_files`, `connection_names`,
+  `PasswordStorage`, `keyring_call`, `set_keyring_unavailable`,
+  `split_url_password`, `url_with_password`, `mask_url_password`,
+  `load_connections_for`, `keyring_password`, `url_names_user`,
+  `mask_connection_name`, `KEYRING_WAITING`, `keyring_available` and
+  `set_keyring_wait_hook`.
+
+### Fixed
+
+- A password is left out of a connection file only after it was read back from
+  the keyring.
+- Keyring calls are bounded by a timeout.
+- `write_private` renames a new file over the old one instead of truncating it,
+  and writes in place only where it cannot (a read-only directory, a bind
+  mount).
+
+### Security
+
+- `Debug` output of `ConnectionConfig` and `PgpassEntry` masks the password, and
+  errors for a broken connection file no longer quote it.
+
 ## [0.8.0] - 2026-12-23
 
 ### Changed

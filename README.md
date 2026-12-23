@@ -232,9 +232,26 @@ url = "postgres://user:pass@host/db"
 
 sqeel scans `conns/` on startup and loads all `.toml` files.
 
-A password in the URL is stored in plain text. The form's Password field and
-`:migrate-secrets` do not work yet (see the changelog's
-[Known limitations](CHANGELOG.md)).
+A password typed in the form's Password field is stored in the OS keyring and
+left out of the file: Keychain on macOS, Credential Manager on Windows, and on
+Linux a Secret Service such as GNOME Keyring or KWallet. Editing a connection
+moves the password in its URL to that field, and `:migrate-secrets` moves those
+of every connection at once. Emptying the field removes the password it showed.
+One sqeel could not read, with the keyring locked at startup, is not shown:
+saving keeps it, warns, and it is sent to the URL you saved.
+
+A locked keyring makes your desktop ask to unlock it first, at startup or on
+save. sqeel waits 30 seconds for an answer, then carries on without the keyring
+for the rest of that run. sqeel says when it is waiting, and drops what you type
+meanwhile. `-e` with `--url` never asks it, and `-e` with `-c` asks only for
+that connection.
+
+A password the keyring does not take is written as plain text inside the URL in
+the connection file (readable only by you on Linux and macOS), and sqeel says
+so: when there is no keyring, as in most SSH and headless Linux sessions, when
+it does not answer or refuses the write, or when the URL names no user. A
+password you write in a URL by hand stays there until one of the two moves
+above. `--sandbox` never uses the keyring.
 
 The TUI ignores a connection's saved TLS settings; only `-e` applies them, and
 `Full` with no certificate paths saves none. To have the server's certificate

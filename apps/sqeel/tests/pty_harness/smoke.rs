@@ -482,3 +482,82 @@ fn quit_exits_cleanly() {
         s.screen_dump()
     );
 }
+
+/// A key release is not a press. Windows always reports them; a terminal that
+/// sends the kitty protocol's release event stands in for it here. Acting on the
+/// release of `d` would commit the delete that its press armed.
+#[test]
+fn releasing_d_does_not_confirm_a_delete() {
+    let mut s = TerminalSession::spawn_sandbox();
+    assert!(
+        s.wait_for_text("CREATE TABLE"),
+        "editor never rendered\n{}",
+        s.screen_dump()
+    );
+    s.keys("<Space>c");
+    assert!(
+        s.wait_for_text("e edit"),
+        "switcher never opened\n{}",
+        s.screen_dump()
+    );
+    s.keys("d");
+    assert!(
+        s.wait_for_text("Delete `sample`?"),
+        "no confirmation\n{}",
+        s.screen_dump()
+    );
+    // `d` (code point 100), no modifiers, event type 3: release.
+    s.keys("\x1b[100;1:3u");
+    // Editing only works while the connection is still there.
+    s.keys("e");
+    assert!(
+        s.wait_for_text("Edit Connection"),
+        "the release deleted the connection\n{}",
+        s.screen_dump()
+    );
+}
+
+/// Keys that arrive while sqeel asks the keyring were aimed at the screen from
+/// before: the second `dd` of a burst must not delete the next connection.
+#[test]
+fn keys_queued_behind_a_delete_are_dropped() {
+    let mut s = TerminalSession::spawn_sandbox();
+    assert!(
+        s.wait_for_text("CREATE TABLE"),
+        "editor never rendered\n{}",
+        s.screen_dump()
+    );
+    s.keys("<Space>c");
+    assert!(
+        s.wait_for_text("e edit"),
+        "switcher never opened\n{}",
+        s.screen_dump()
+    );
+    s.keys("n");
+    assert!(
+        s.wait_for_text("Add Connection"),
+        "form never opened\n{}",
+        s.screen_dump()
+    );
+    s.keys("spare<Tab>sqlite::memory:<Enter>");
+    assert!(
+        s.wait_until(|s| !s.screen_contains("Add Connection")),
+        "form never closed\n{}",
+        s.screen_dump()
+    );
+    s.keys("<Space>c");
+    assert!(
+        s.wait_for_text("spare"),
+        "second connection never listed\n{}",
+        s.screen_dump()
+    );
+    // One write, so all four are queued when the first delete commits.
+    s.keys("dddd");
+    // Editing only works while a connection is still there.
+    s.keys("e");
+    assert!(
+        s.wait_for_text("Edit Connection"),
+        "both connections were deleted\n{}",
+        s.screen_dump()
+    );
+}

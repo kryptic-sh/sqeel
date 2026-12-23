@@ -272,7 +272,10 @@ impl DbConnection {
         } else {
             return Err(ConnectError {
                 kind: ConnectErrorKind::Config,
-                detail: format!("Unsupported URL scheme: {url}"),
+                detail: format!(
+                    "Unsupported URL scheme: {}",
+                    crate::state::mask_db_url_password(url)
+                ),
             });
         };
         Ok(Self {

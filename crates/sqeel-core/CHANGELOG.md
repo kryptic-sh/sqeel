@@ -6,6 +6,36 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** the re-exported `save_connection`, `load_connections`,
+  `delete_connection` and `delete_keyring_entry` have new return types (see
+  `sqeel-config`).
+
+### Added
+
+- `AppState::notice`, `AppState::dismiss_messages`,
+  `AppState::save_new_connection_unlocked` and
+  `AppState::delete_selected_connection_unlocked`, and re-exports of
+  `rename_connection`, `load_connection_files`, `connection_names`,
+  `PasswordStorage`, `keyring_call`, `set_keyring_unavailable`,
+  `split_url_password`, `url_with_password`, `load_connections_for`,
+  `keyring_password`, `url_names_user`, `KEYRING_WAITING`,
+  `state::mask_connection_name`, `keyring_available` and
+  `set_keyring_wait_hook`.
+
+### Fixed
+
+- Saving a connection from the form keeps its password for the running session,
+  and says where it was saved.
+- The form refuses another connection's name, and drops a keyring password left
+  under a new name.
+
+### Security
+
+- `load_session_data`, `AppState::retry_connection` and the "unsupported URL
+  scheme" error no longer pass on a password in a URL.
+
 ## [0.8.0] - 2026-12-23
 
 ### Changed

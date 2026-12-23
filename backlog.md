@@ -123,9 +123,6 @@ items below are deliberate fragility, not defects.
   (`crates/sqeel-core/src/lsp.rs`, `dataSourceName: "{dsn}"`) — a `"` or newline
   in a URL/password yields an unparseable sqls config and silently disables LSP.
   Verified: raw `format!` interpolation.
-- `splice_password_into_url` silently skips URLs with no username — a password
-  saved via the form for a userless URL is dropped on reload → auth failure with
-  no explanation. Verified: `if parsed.username().is_empty() { return }`.
 - `sanitize_conn_slug` maps `my conn` and `my_conn` to the same slug — colliding
   results dirs.
 - Session watcher has a 1 s debounce with no final flush on quit — the last <1 s
@@ -359,12 +356,6 @@ Coverage records below remain as written.
 
 ### Hardening (correct today, fragile — not defects)
 
-- Editing a connection and leaving the Password field empty cannot clear the
-  keyring entry: `save_connection` with `password=None` leaves the old
-  credential in place (sqeel-config lib.rs:380-405), so `load_connections`
-  splices the stale password back on the next startup — including into a URL the
-  user edited to point at a different host (lib.rs:329-336). No UI path removes
-  a stored password short of deleting the connection.
 - Ctrl+N at the end of query history replaces the buffer with "" (lib.rs:
   3948-3955), and Ctrl+P replaces the whole buffer with the recalled query with
   no guard — unsaved edits in the buffer are discarded. Documented recall
@@ -456,12 +447,6 @@ Hardening / Coverage records below remain as written.
   entry — same-user (config dir / keyring access already implies compromise),
   but the file is written to world-visible `/tmp` with 0600 and the injection
   target is a config that then contains the password.
-- `splice_password_into_url` silently drops a saved password for URLs with no
-  username (`sqeel-config lib.rs:290`) — form-saved password for a userless URL
-  is lost on reload → auth failure with no explanation.
-- `save_connection` with `password=None`/empty cannot clear a stale keyring
-  entry (`sqeel-config lib.rs:380-405`) — the old credential is spliced back
-  into a URL the user edited to point at a different host.
 - `duckdb:/abs/path` and `duckdb:///abs/path` resolve to a _relative_ path —
   every leading slash is trimmed (`DbConnection::connect`, `db.rs`).
 - TUI connection path ignores the saved connection's TLS block —

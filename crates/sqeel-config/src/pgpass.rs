@@ -10,13 +10,25 @@ use std::path::{Path, PathBuf};
 ///
 /// All fields are raw strings; `*` is the libpq wildcard and is
 /// preserved literally so the caller decides how to handle it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PgpassEntry {
     pub host: String,
     pub port: String,
     pub database: String,
     pub user: String,
     pub password: String,
+}
+
+impl std::fmt::Debug for PgpassEntry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PgpassEntry")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("database", &self.database)
+            .field("user", &self.user)
+            .field("password", &"***")
+            .finish()
+    }
 }
 
 /// Parse a single `.pgpass` line into up to five fields.
@@ -200,6 +212,13 @@ mod tests {
         assert_eq!(e.database, "*");
         assert_eq!(e.user, "*");
         assert_eq!(e.password, "wildcardpw");
+    }
+
+    #[test]
+    fn debug_output_holds_no_password() {
+        let entry = parse_line("h:5432:db:u:s3cret").unwrap();
+        let shown = format!("{entry:?}");
+        assert!(!shown.contains("s3cret"), "{shown}");
     }
 
     #[test]

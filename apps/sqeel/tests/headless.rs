@@ -10,6 +10,14 @@ fn sqeel() -> Command {
     Command::new(env!("CARGO_BIN_EXE_sqeel"))
 }
 
+/// `sqeel` for a run that reads connections: in an empty sandbox, so a test
+/// never touches the machine's config or keyring.
+fn sandboxed() -> Command {
+    let mut command = sqeel();
+    command.args(["--sandbox", "--empty"]);
+    command
+}
+
 /// Temp SQLite URL, unique per test.
 fn db_url(tag: &str) -> (tempfile::TempDir, String) {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -25,7 +33,7 @@ const SEED: &str = "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT); \
 #[test]
 fn table_format_prints_header_and_rows() {
     let (_dir, url) = db_url("table");
-    let out = sqeel()
+    let out = sandboxed()
         .args([
             "--url",
             &url,
@@ -63,7 +71,7 @@ fn table_format_prints_header_and_rows() {
 #[test]
 fn csv_format_quotes_and_joins() {
     let (_dir, url) = db_url("csv");
-    let out = sqeel()
+    let out = sandboxed()
         .args([
             "--url",
             &url,
@@ -92,7 +100,7 @@ fn csv_format_quotes_and_joins() {
 #[test]
 fn json_format_emits_row_objects() {
     let (_dir, url) = db_url("json");
-    let out = sqeel()
+    let out = sandboxed()
         .args([
             "--url",
             &url,
@@ -118,7 +126,7 @@ fn json_format_emits_row_objects() {
 #[test]
 fn sql_error_exits_nonzero_with_stderr() {
     let (_dir, url) = db_url("err");
-    let out = sqeel()
+    let out = sandboxed()
         .args(["--url", &url, "-e", "SELECT * FROM missing_table;"])
         .output()
         .expect("spawn sqeel");
@@ -133,7 +141,7 @@ fn sql_error_exits_nonzero_with_stderr() {
 
 #[test]
 fn no_connection_exits_2() {
-    let out = sqeel()
+    let out = sandboxed()
         .env_remove("DATABASE_URL")
         .args(["-e", "SELECT 1;"])
         .output()
@@ -148,7 +156,7 @@ fn no_connection_exits_2() {
 #[test]
 fn error_stops_remaining_statements() {
     let (_dir, url) = db_url("stop");
-    let out = sqeel()
+    let out = sandboxed()
         .args([
             "--url",
             &url,
@@ -161,7 +169,7 @@ fn error_stops_remaining_statements() {
         .expect("spawn sqeel");
     assert!(!out.status.success());
     // The INSERT after the failing SELECT must not have run.
-    let check = sqeel()
+    let check = sandboxed()
         .args([
             "--url",
             &url,
@@ -233,7 +241,7 @@ fn man_flag_emits_troff() {
 #[test]
 fn json_format_emits_real_null_for_sql_null() {
     let (_dir, url) = db_url("nulls");
-    let out = sqeel()
+    let out = sandboxed()
         .args([
             "--url",
             &url,
@@ -267,7 +275,7 @@ fn control_chars_in_cells_do_not_reach_stdout() {
     // formatter replaces control chars with Control Pictures.
     let seed = "CREATE TABLE t (v TEXT); \
                 INSERT INTO t VALUES (char(27)||']52;c;TUlTQ0g='||char(27)||'\\');";
-    let out = sqeel()
+    let out = sandboxed()
         .args(["--url", &url, "-e", seed, "-e", "SELECT v FROM t;"])
         .output()
         .expect("spawn sqeel");
@@ -297,7 +305,7 @@ fn control_chars_in_column_names_do_not_reach_stdout() {
     // (control_chars_in_cells_do_not_reach_stdout), applied to the header
     // row in both the table and CSV formatters.
     let evil = "\x1b]0;hi\x1b";
-    let seed = sqeel()
+    let seed = sandboxed()
         .args([
             "--url",
             &url,
@@ -312,7 +320,7 @@ fn control_chars_in_column_names_do_not_reach_stdout() {
         String::from_utf8_lossy(&seed.stderr)
     );
     for format in ["table", "csv"] {
-        let out = sqeel()
+        let out = sandboxed()
             .args([
                 "--url",
                 &url,

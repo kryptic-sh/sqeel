@@ -14,6 +14,8 @@ use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime};
 
+mod connection_store;
+
 impl AppState {
     /// True iff a single query or batch is currently running against
     /// the DB. Used to gate the Ctrl-C cancel keybinding — outside a
@@ -322,24 +324,9 @@ fn contains_lowercase(haystack: &str, needle_lc: &str) -> bool {
     false
 }
 
-/// Replace the password in `url` with `***` for display (status bar,
-/// connection switcher). `Url::password()` returns the percent-encoded
-/// slice, which matches the raw text for plain passwords and is what
-/// `replacen` needs for encoded ones — so both forms are masked. The URL
-/// is returned unchanged when it can't be parsed or has no password. A
-/// targeted string replacement is deliberate: round-tripping through the
-/// `url` crate normalises the URL in ways that can subtly alter opaque
-/// sqlite paths.
-pub fn mask_db_url_password(url: &str) -> String {
-    let Ok(parsed) = url::Url::parse(url) else {
-        return url.to_string();
-    };
-    let password = match parsed.password() {
-        Some(p) if !p.is_empty() => p.to_string(),
-        _ => return url.to_string(),
-    };
-    url.replacen(&format!(":{password}@"), ":***@", 1)
-}
+/// Replace the passwords in `url` with `***` for display (status bar,
+/// connection switcher).
+pub use sqeel_config::{mask_connection_name, mask_url_password as mask_db_url_password};
 
 impl QueryResult {
     pub fn compute_col_widths(&mut self) {
@@ -662,6 +649,10 @@ pub struct AppState {
     /// diagnostics instead of running blind.
     pub pending_sqls_config: Option<std::path::PathBuf>,
     pub status_message: Option<String>,
+    /// A message the user must not miss, such as where a password was saved.
+    /// Shown in place of `status_message`, which background work overwrites,
+    /// until the next key press.
+    pub notice: Option<String>,
     pub schema_nodes: Vec<SchemaNode>,
     pub schema_cursor: usize,
     pub schema_loading: bool,
@@ -738,14 +729,15 @@ pub struct AppState {
     /// Two-step delete arm: when `Some(name)`, the next `d`/Enter on
     /// the same selection commits the delete. Movement, Esc, or
     /// switching modals clears it. Drives the "Delete `{name}`? …"
-    /// confirmation in the switcher.
+    /// confirmation on the message line.
     pub connection_delete_armed: Option<String>,
     // Add/edit connection dialog
     pub show_add_connection: bool,
     pub add_connection_name: String,
     pub add_connection_url: String,
-    /// Password field in the add/edit connection dialog. Stored in plain
-    /// text in memory only; never written to TOML — sent to keyring on save.
+    /// Password field in the add/edit connection dialog. On save it goes to
+    /// the OS keyring, or into the URL in the connection file when the keyring
+    /// cannot take it.
     pub add_connection_password: String,
     pub add_connection_field: AddConnectionField,
     /// Caret position (char index) within the active add-connection field.
@@ -2229,6 +2221,14 @@ impl AppState {
         self.status_message = None;
     }
 
+    /// Clear the message line. An armed delete keeps its question.
+    pub fn dismiss_messages(&mut self) {
+        self.notice = None;
+        if self.connection_delete_armed.is_none() {
+            self.clear_status();
+        }
+    }
+
     /// Context-aware completion candidates. Returns `(names, lowered)` — the
     /// matching names plus a lowercased parallel copy the completion thread
     /// filters against (no per-name lowercase on the hot path). Names match
@@ -3109,7 +3109,7 @@ impl AppState {
             .find(|c| c.url == url)
             .map(|c| c.name.clone())
             .or_else(|| self.active_connection.clone())
-            .unwrap_or_else(|| url.clone());
+            .unwrap_or_else(|| mask_db_url_password(&url));
         self.schema_connect_error = None;
         self.schema_connect_error_kind = None;
         self.show_connect_error_popup = false;
@@ -3380,11 +3380,14 @@ impl AppState {
         };
         self.show_add_connection = true;
         self.add_connection_name = conn.name.clone();
-        self.add_connection_url = conn.url.clone();
-        self.add_connection_password.clear();
+        // The URL row is shown as typed, so the password moves to the masked
+        // Password field.
+        let (url, password) = crate::config::split_url_password(&conn.url);
+        self.add_connection_url = url;
+        self.add_connection_password = password.unwrap_or_default();
         self.add_connection_name_cursor = self.add_connection_name.chars().count();
         self.add_connection_url_cursor = self.add_connection_url.chars().count();
-        self.add_connection_password_cursor = 0;
+        self.add_connection_password_cursor = self.add_connection_password.chars().count();
         // Populate TLS fields from the existing connection config.
         if let Some(tls) = &conn.tls {
             self.add_connection_ca_cert = tls
@@ -3625,119 +3628,6 @@ impl AppState {
             },
             verify_mode: Some(verify_mode),
         })
-    }
-
-    /// Validate, persist, and register the connection. Handles both add and edit.
-    pub fn save_new_connection(&mut self) -> anyhow::Result<()> {
-        let name = self.add_connection_name.trim().to_string();
-        let url = self.add_connection_url.trim().to_string();
-        let password = self.add_connection_password.trim().to_string();
-        let password_opt: Option<&str> = if password.is_empty() {
-            None
-        } else {
-            Some(&password)
-        };
-        if name.is_empty() || url.is_empty() {
-            anyhow::bail!("Name and URL are required");
-        }
-        if let Err(reason) = validate_connection_url(&url) {
-            anyhow::bail!("Bad URL: {reason}");
-        }
-        let tls = self.build_tls_config(&url);
-        let is_edit = self.edit_connection_original_name.is_some();
-        if let Some(ref original) = self.edit_connection_original_name.clone() {
-            // Editing: write the new connection first, then remove the old
-            // one. `save_connection` validates the name and does the
-            // disk/keyring writes; deleting first meant a bad rename or a
-            // failed write destroyed the original with nothing to replace it.
-            crate::config::save_connection(&name, &url, password_opt, tls.as_ref())?;
-            if *original != name {
-                crate::config::delete_connection(original)?;
-            }
-            // Update in-memory entry. Store the URL as-is; the keyring
-            // splice happens at load_connections() time on next startup.
-            if let Some(entry) = self
-                .available_connections
-                .iter_mut()
-                .find(|c| c.name == *original)
-            {
-                entry.name = name.clone();
-                entry.url = url.clone();
-                entry.tls = tls.clone();
-            }
-        } else {
-            crate::config::save_connection(&name, &url, password_opt, tls.as_ref())?;
-            self.available_connections
-                .push(crate::config::ConnectionConfig {
-                    name: name.clone(),
-                    url: url.clone(),
-                    tls: tls.clone(),
-                });
-        }
-        self.show_add_connection = false;
-        self.edit_connection_original_name = None;
-        self.add_connection_password.clear();
-        self.add_connection_password_cursor = 0;
-        // First-run / no-active-connection auto-connect: when the
-        // user just created a new connection and isn't already
-        // attached to anything, kick off the handshake so they
-        // don't have to round-trip through the switcher. The
-        // watcher loop picks up `pending_reconnect` on its next
-        // tick. No-op when editing or when a connection is
-        // already live, since stomping on the active session
-        // would be surprising.
-        if !is_edit && self.active_connection.is_none() && !self.schema_connecting {
-            self.schema_connect_error = None;
-            self.schema_connect_error_kind = None;
-            self.show_connect_error_popup = false;
-            self.schema_connecting = true;
-            self.pending_reconnect = Some(url.clone());
-            self.set_status(format!("Connecting to {name}…"));
-        }
-        // Plaintext-password heads-up when the URL itself still carries a
-        // password (e.g. user typed it directly into the URL field and did
-        // not fill in the separate Password field).
-        // When the Password field was used, save_connection already stripped it.
-        if url_has_plaintext_password(&url) && password_opt.is_none() {
-            self.set_status(format!(
-                "⚠ password in URL stored at ~/.config/sqeel/conns/{name}.toml — use the Password field or run :migrate-secrets",
-                ));
-        }
-        Ok(())
-    }
-
-    /// Two-step delete entry point. First `d` arms the delete on the
-    /// highlighted connection and surfaces a status-bar confirmation
-    /// hint ("Delete `{name}`? d/Enter to confirm."). Second `d`
-    /// (called while armed for the same name) commits the delete.
-    /// Movement / Esc / opening another modal disarms (see
-    /// `disarm_connection_delete`).
-    pub fn delete_selected_connection(&mut self) -> anyhow::Result<()> {
-        let Some(conn) = self
-            .available_connections
-            .get(self.connection_switcher_cursor)
-            .cloned()
-        else {
-            return Ok(());
-        };
-        // Already armed for this name → second `d` commits.
-        if self.connection_delete_armed.as_deref() == Some(conn.name.as_str()) {
-            crate::config::delete_connection(&conn.name)?;
-            self.available_connections
-                .remove(self.connection_switcher_cursor);
-            let max = self.available_connections.len().saturating_sub(1);
-            self.connection_switcher_cursor = self.connection_switcher_cursor.min(max);
-            self.connection_delete_armed = None;
-            self.clear_status();
-            return Ok(());
-        }
-        // Otherwise arm and prompt.
-        self.connection_delete_armed = Some(conn.name.clone());
-        self.set_status(format!(
-            "Delete `{}`? d/Enter to confirm, any other key cancels.",
-            conn.name
-        ));
-        Ok(())
     }
 
     /// Try to send a single query to the active executor. Returns false if not connected.
@@ -4237,10 +4127,9 @@ impl AppState {
 }
 
 /// True when `url`'s userinfo carries a non-empty password segment
-/// (`scheme://user:password@host/...`). Drives the password-warning
-/// toast on save. Query-string passwords (`?password=foo`) aren't
-/// detected — sqlx accepts them but they're rare in practice and
-/// adding a parser pulls in a dependency for one warning.
+/// (`scheme://user:password@host/...`). Tells an edit that removes a password
+/// from one that never saw it. Query-string passwords (`?password=foo`) aren't
+/// detected: the keyring does not hold them.
 fn url_has_plaintext_password(url: &str) -> bool {
     let Some((_, rest)) = url.split_once("://") else {
         return false;
@@ -6140,6 +6029,313 @@ trailing prose ignored";
     }
 
     #[test]
+    fn a_password_from_the_form_reaches_the_keyring_and_this_session() {
+        install_mock_keyring();
+        let _guard = lock_config_dir();
+
+        let state = AppState::new();
+        let mut s = state.lock().unwrap();
+        s.add_connection_name = "form_pw".into();
+        s.add_connection_url = "postgres://user@localhost/db".into();
+        s.add_connection_password = "s3cret".into();
+        s.save_new_connection().unwrap();
+
+        let entry = keyring_core::Entry::new("sqeel", "form_pw").unwrap();
+        assert_eq!(entry.get_password().unwrap(), "s3cret");
+        assert_eq!(
+            s.available_connections[0].url,
+            "postgres://user:s3cret@localhost/db"
+        );
+        assert_eq!(
+            s.pending_reconnect.as_deref(),
+            Some("postgres://user:s3cret@localhost/db")
+        );
+        let notice = s.notice.clone().expect("the user must be told");
+        assert!(notice.contains("OS keyring"), "{notice}");
+        assert!(!notice.contains("s3cret"), "{notice}");
+        let _ = crate::config::delete_connection("form_pw");
+    }
+
+    #[test]
+    fn a_keyring_failure_keeps_the_password_and_says_where() {
+        install_mock_keyring();
+        let _guard = lock_config_dir();
+
+        fail_next_keyring_call("no_kr");
+        let state = AppState::new();
+        let mut s = state.lock().unwrap();
+        s.add_connection_name = "no_kr".into();
+        s.add_connection_url = "postgres://user@localhost/db".into();
+        s.add_connection_password = "s3cret".into();
+        s.save_new_connection().unwrap();
+
+        let notice = s.notice.clone().expect("the user must be told");
+        assert!(notice.contains("no_kr.toml"), "{notice}");
+        assert!(!notice.contains("s3cret"), "{notice}");
+        let conns = crate::config::load_connections().unwrap().0;
+        let conn = conns.iter().find(|c| c.name == "no_kr").unwrap();
+        assert_eq!(conn.url, "postgres://user:s3cret@localhost/db");
+        let _ = crate::config::delete_connection("no_kr");
+    }
+
+    #[test]
+    fn the_edit_form_keeps_a_saved_password_out_of_the_url_row() {
+        install_mock_keyring();
+        let _guard = lock_config_dir();
+
+        let state = AppState::new();
+        let mut s = state.lock().unwrap();
+        s.available_connections = vec![crate::config::ConnectionConfig {
+            name: "edit_pw".into(),
+            url: "postgres://user:s3cret@localhost/db".into(),
+            tls: None,
+        }];
+        s.open_edit_connection();
+        assert_eq!(s.add_connection_url, "postgres://user@localhost/db");
+        assert_eq!(s.add_connection_password, "s3cret");
+
+        s.save_new_connection().unwrap();
+        let entry = keyring_core::Entry::new("sqeel", "edit_pw").unwrap();
+        assert_eq!(entry.get_password().unwrap(), "s3cret");
+
+        // Emptying the field removes the password for good.
+        s.open_edit_connection();
+        s.add_connection_password.clear();
+        s.save_new_connection().unwrap();
+        assert!(matches!(
+            entry.get_password(),
+            Err(keyring_core::Error::NoEntry)
+        ));
+        assert_eq!(
+            s.available_connections[0].url,
+            "postgres://user@localhost/db"
+        );
+        let _ = crate::config::delete_connection("edit_pw");
+    }
+
+    /// Fill the form and save it as a new connection.
+    fn add_connection(s: &mut AppState, name: &str, url: &str) -> anyhow::Result<()> {
+        s.open_add_connection();
+        s.add_connection_name = name.into();
+        s.add_connection_url = url.into();
+        s.save_new_connection()
+    }
+
+    fn keyring_of(name: &str) -> keyring_core::Entry {
+        keyring_core::Entry::new("sqeel", name).unwrap()
+    }
+
+    /// Make the next keyring call for `name` fail, as a locked or absent
+    /// keyring does.
+    fn fail_next_keyring_call(name: &str) {
+        let entry = keyring_of(name);
+        let cred: &keyring_core::mock::Cred = entry.as_any().downcast_ref().unwrap();
+        cred.set_error(keyring_core::Error::NoStorageAccess("locked".into()));
+    }
+
+    #[test]
+    fn a_new_connection_drops_a_leftover_keyring_entry() {
+        install_mock_keyring();
+        let _guard = lock_config_dir();
+        let _ = crate::config::delete_connection("leftover_add");
+        keyring_of("leftover_add")
+            .set_password("old-server")
+            .unwrap();
+
+        let state = AppState::new();
+        let mut s = state.lock().unwrap();
+        add_connection(&mut s, "leftover_add", "postgres://user@elsewhere/db").unwrap();
+
+        assert!(matches!(
+            keyring_of("leftover_add").get_password(),
+            Err(keyring_core::Error::NoEntry)
+        ));
+        let _ = crate::config::delete_connection("leftover_add");
+    }
+
+    #[test]
+    fn a_rename_drops_a_leftover_keyring_entry_under_the_new_name() {
+        install_mock_keyring();
+        let _guard = lock_config_dir();
+        let state = AppState::new();
+        let mut s = state.lock().unwrap();
+        add_connection(&mut s, "leftover_from", "postgres://user@localhost/db").unwrap();
+        keyring_of("leftover_to")
+            .set_password("old-server")
+            .unwrap();
+
+        s.open_edit_connection();
+        s.add_connection_name = "leftover_to".into();
+        s.save_new_connection().unwrap();
+
+        assert!(matches!(
+            keyring_of("leftover_to").get_password(),
+            Err(keyring_core::Error::NoEntry)
+        ));
+        let _ = crate::config::delete_connection("leftover_to");
+    }
+
+    #[test]
+    fn an_edit_keeps_a_password_it_never_saw() {
+        install_mock_keyring();
+        let _guard = lock_config_dir();
+        let state = AppState::new();
+        let mut s = state.lock().unwrap();
+        add_connection(&mut s, "unseen", "postgres://user@localhost/db").unwrap();
+        // The keyring could not be read at load, so the URL has no password.
+        keyring_of("unseen").set_password("s3cret").unwrap();
+
+        s.open_edit_connection();
+        s.add_connection_url = "postgres://user@elsewhere/db".into();
+        s.save_new_connection().unwrap();
+
+        assert_eq!(keyring_of("unseen").get_password().unwrap(), "s3cret");
+        let notice = s.notice.clone().expect("a notice");
+        assert!(
+            notice.contains("password saved for `unseen` still applies"),
+            "{notice}"
+        );
+        assert!(!notice.contains("s3cret"), "{notice}");
+        let _ = crate::config::delete_connection("unseen");
+    }
+
+    #[test]
+    fn an_edit_warns_when_the_keyring_cannot_say_what_it_holds() {
+        install_mock_keyring();
+        let _guard = lock_config_dir();
+        let state = AppState::new();
+        let mut s = state.lock().unwrap();
+        add_connection(&mut s, "unsaid", "postgres://user@localhost/db").unwrap();
+        // Nothing saved and a keyring that says so: nothing to warn about.
+        s.open_edit_connection();
+        s.save_new_connection().unwrap();
+        assert_eq!(s.notice, None);
+
+        fail_next_keyring_call("unsaid");
+        s.open_edit_connection();
+        s.save_new_connection().unwrap();
+
+        let notice = s.notice.clone().expect("a notice");
+        assert!(
+            notice.contains("Any password saved for `unsaid` still applies"),
+            "{notice}"
+        );
+        assert!(notice.contains("locked"), "{notice}");
+        let _ = crate::config::delete_connection("unsaid");
+    }
+
+    #[test]
+    fn a_failed_cleanup_is_reported_only_for_a_url_that_is_looked_up() {
+        install_mock_keyring();
+        let _guard = lock_config_dir();
+        let state = AppState::new();
+        let mut s = state.lock().unwrap();
+
+        fail_next_keyring_call("nameless");
+        add_connection(&mut s, "nameless", "postgres://localhost/db").unwrap();
+        assert_eq!(s.notice, None);
+
+        fail_next_keyring_call("named");
+        add_connection(&mut s, "named", "postgres://user@localhost/db").unwrap();
+        let notice = s.notice.clone().expect("a notice");
+        assert!(notice.contains("may still hold a password"), "{notice}");
+        let _ = crate::config::delete_connection("nameless");
+        let _ = crate::config::delete_connection("named");
+    }
+
+    #[test]
+    fn a_name_another_connection_has_is_refused_whatever_its_case() {
+        install_mock_keyring();
+        let _guard = lock_config_dir();
+        let state = AppState::new();
+        let mut s = state.lock().unwrap();
+        add_connection(&mut s, "taken", "postgres://user@localhost/db").unwrap();
+        keyring_of("taken").set_password("s3cret").unwrap();
+
+        let err = add_connection(&mut s, "TAKEN", "postgres://user@elsewhere/db").unwrap_err();
+
+        assert!(err.to_string().contains("already has that name"), "{err}");
+        assert_eq!(s.available_connections.len(), 1);
+        assert_eq!(keyring_of("taken").get_password().unwrap(), "s3cret");
+        let _ = crate::config::delete_connection("taken");
+    }
+
+    #[test]
+    fn a_retry_names_an_unsaved_url_without_its_password() {
+        let state = AppState::new();
+        let mut s = state.lock().unwrap();
+        s.schema_connect_url = Some("postgres://u:s3cret@h/db".into());
+
+        assert!(s.retry_connection());
+
+        let status = s.status_message.clone().unwrap();
+        assert!(!status.contains("s3cret"), "{status}");
+    }
+
+    #[test]
+    fn a_session_names_no_password() {
+        let _guard = lock_config_dir();
+        let url = "postgres://u:s3cret@h/db";
+        crate::config::save_session(
+            url,
+            0,
+            None,
+            Vec::new(),
+            Focus::Editor,
+            None,
+            vec![
+                crate::config::TabCursor {
+                    name: "a.sql".into(),
+                    row: 0,
+                    col: 0,
+                    connection: Some(url.into()),
+                },
+                crate::config::TabCursor {
+                    name: "b.sql".into(),
+                    row: 0,
+                    col: 0,
+                    connection: Some("me@prod".into()),
+                },
+            ],
+            0,
+            Vec::new(),
+            0,
+        )
+        .unwrap();
+
+        let session = crate::config::load_session_data();
+
+        let masked = "postgres://u:***@h/db";
+        assert_eq!(session.connection.as_deref(), Some(masked));
+        assert_eq!(session.tab_cursors[0].connection.as_deref(), Some(masked));
+        assert_eq!(
+            session.tab_cursors[1].connection.as_deref(),
+            Some("me@prod")
+        );
+    }
+
+    #[test]
+    fn dismissing_messages_keeps_an_armed_delete_question() {
+        let _data = crate::persistence::lock_test_data_dir();
+        let state = AppState::new();
+        let mut s = state.lock().unwrap();
+        s.available_connections = vec![crate::config::ConnectionConfig {
+            name: "alpha".into(),
+            url: "sqlite::memory:".into(),
+            tls: None,
+        }];
+        s.notice = Some("saved".into());
+        s.delete_selected_connection().unwrap();
+        s.dismiss_messages();
+        assert!(s.notice.is_none());
+        assert!(s.status_message.is_some());
+        s.disarm_connection_delete();
+        s.set_status("Connected: alpha");
+        s.dismiss_messages();
+        assert!(s.status_message.is_none());
+    }
+
+    #[test]
     fn edit_connection_bad_rename_keeps_original() {
         install_mock_keyring();
         let _guard = lock_config_dir();
@@ -6160,7 +6356,7 @@ trailing prose ignored";
             "unexpected error: {err:#}"
         );
 
-        let conns = crate::config::load_connections().unwrap();
+        let conns = crate::config::load_connections().unwrap().0;
         assert!(
             conns.iter().any(|c| c.name == "keep_me"),
             "original connection must survive a failed rename; got: {conns:#?}"
@@ -6186,7 +6382,7 @@ trailing prose ignored";
         s.add_connection_name = "new_name".into();
         s.save_new_connection().unwrap();
 
-        let conns = crate::config::load_connections().unwrap();
+        let conns = crate::config::load_connections().unwrap().0;
         assert!(
             conns.iter().any(|c| c.name == "new_name"),
             "renamed connection not found; got: {conns:#?}"
@@ -6221,7 +6417,7 @@ trailing prose ignored";
         s.save_new_connection().unwrap();
 
         // Re-load from disk and assert TLS round-trips.
-        let conns = crate::config::load_connections().unwrap();
+        let conns = crate::config::load_connections().unwrap().0;
         let conn = conns
             .iter()
             .find(|c| c.name == "tls_pg")
@@ -6261,7 +6457,7 @@ trailing prose ignored";
 
         s.save_new_connection().unwrap();
 
-        let conns = crate::config::load_connections().unwrap();
+        let conns = crate::config::load_connections().unwrap().0;
         let conn = conns
             .iter()
             .find(|c| c.name == "no_tls_sqlite")
