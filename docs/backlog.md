@@ -22,38 +22,6 @@ whose inputs changed, judged from the PR's changed files. Not started.
 
 ## CI
 
-- **Unverified until the next tag: the release jobs now run on the shared
-  actions.** The Alpine job (`alpine`), the crates.io publish (`publish-crates`)
-  and the release notes (`github-release`) call `kryptic-sh/actions`;
-  `rehearse-release` runs the `github-release`, `crates-publish` and
-  `alpine-apk` dry runs on every push to `main`, and `preflight` checks the tag
-  against the workspace version before `build`. Only a tag run proves them, and
-  tags cannot be moved. The next release is the proof, checked by hand (the
-  `.apk` is on the release, the notes are the changelog section, the four crates
-  are on crates.io) until a `release-verify` action exists. Checked locally: the
-  generated APKBUILD installs the same paths as the deleted
-  `pkg/alpine/APKBUILD.in`, and `crates-publish`'s dry run lists the same four
-  crates in the old loop's order. The `crates-publish` problem of v0.3.0 (cargo
-  packs the commit sha and `Cargo.lock` into every `.crate`, so a published
-  version never matched its checksum) is fixed since v0.4.0: a crate whose
-  contents are unchanged is skipped with a notice, and a changed-but-unbumped
-  crate fails in a real run. In a dry run it fails only on a release candidate,
-  a commit where a crate already on crates.io has no entry at this tree's
-  version; otherwise (between cuts, or with a crate never published) it only
-  warns, and the unpublished crates are not rehearsed while a published one has
-  changed.
-- **Unverified until the next tag: the AUR, Homebrew and Scoop jobs now run on
-  the shared actions.** `aur-bin`, `brew-tap` and `scoop-bucket` call the
-  actions of the same names (generated mode, no templates), and only a tag run
-  proves a real publish. `rehearse-release` dry-runs all three on `main`
-  whenever the current version's release exists (it reads that release's
-  `.sha256` files): they run on every push to `main` except between a bump
-  commit and its tag, where the release does not exist yet and they skip with a
-  notice. Checked by hand before the switch (2026-09-21, against v0.7.0): the
-  Scoop manifest's hash matched the Windows zip, `sqeel.exe` sits at the zip's
-  root and runs, and the `autoupdate` URL resolved to the same zip. The org
-  secret `SCOOP_SSH_KEY` is granted to this repo (the organization-secrets API
-  listed it), as it is for krypt, whose Scoop job publishes.
 - **Move the package-channel SSH keys into the `release` environment (owner sets
   the secrets).** `aur-bin`, `brew-tap` and `scoop-bucket` run in the `release`
   environment and read `secrets.AUR_SSH_KEY`, `secrets.BREW_SSH_KEY` and
