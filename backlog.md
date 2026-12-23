@@ -163,9 +163,6 @@ Open items below are deliberate fragility, not defects.
 - `duckdb:/abs/path` and `duckdb:///abs/path` resolve to a _relative_ path:
   `DbConnection::connect` in `db.rs` trims every leading slash, so no `duckdb:`
   URL can name an absolute Unix path.
-- Main TUI connection ignores the saved connection's TLS block —
-  `DbConnection::connect(url, None)` (sqeel.rs:847) skips CA/mTLS/verify
-  settings from `conns/*.toml` in the TUI path (they apply in `-e`).
 - `Clipboard::new().expect(...)` aborts startup with no clipboard backend.
 - No per-cell size cap — a single multi-GB cell is held fully in memory and
   persisted before rendering truncates it.
@@ -449,9 +446,6 @@ Hardening / Coverage records below remain as written.
   target is a config that then contains the password.
 - `duckdb:/abs/path` and `duckdb:///abs/path` resolve to a _relative_ path —
   every leading slash is trimmed (`DbConnection::connect`, `db.rs`).
-- TUI connection path ignores the saved connection's TLS block —
-  `DbConnection::connect(url, None)` (`sqeel.rs:847`) skips CA/mTLS/verify in
-  the TUI; they apply in `-e`.
 - No size limits on session.toml / result JSON reads (`config.rs:126`,
   `persistence.rs:202`) — planted huge files are an unbounded read (same-user
   DoS).

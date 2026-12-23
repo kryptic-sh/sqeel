@@ -210,9 +210,9 @@ pub enum TlsVerifyMode {
 
 /// Optional TLS settings for a connection.
 ///
-/// All fields are optional; an absent `[tls]` block means "use the driver's
-/// default TLS behaviour" (typically full verification with the system CA
-/// bundle).
+/// All fields are optional. An absent `[tls]` block leaves TLS to the URL's own
+/// parameters and the driver's default, which encrypts if the server offers to
+/// and verifies nothing.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct TlsConfig {
     /// Path to a PEM-encoded CA root certificate to trust.
@@ -224,8 +224,7 @@ pub struct TlsConfig {
     /// Path to the PEM-encoded private key matching `client_cert`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_key: Option<PathBuf>,
-    /// Certificate verification mode. `None` lets the driver choose (usually
-    /// equivalent to [`TlsVerifyMode::Full`]).
+    /// Certificate verification mode. `None` is [`TlsVerifyMode::Full`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verify_mode: Option<TlsVerifyMode>,
 }
@@ -401,9 +400,8 @@ fn read_connection(path: &Path) -> anyhow::Result<ConnectionConfig> {
 /// alone.
 ///
 /// When `tls` is `Some`, the TLS configuration is serialised into the
-/// `[tls]` block of the TOML file. `None` means no TLS override — the
-/// driver's default behaviour applies (usually full verification with the
-/// system CA bundle).
+/// `[tls]` block of the TOML file. `None` means no TLS override: the URL's
+/// parameters and the driver's default apply.
 pub fn save_connection(
     name: &str,
     url: &str,

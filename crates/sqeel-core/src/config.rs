@@ -7,12 +7,12 @@ use serde::{Deserialize, Serialize};
 // continue to work without any changes.
 pub use sqeel_config::{
     ConnectionConfig, DEFAULTS_TOML, EditorConfig, KEYRING_WAITING, KeybindingMode, MainConfig,
-    MigrationResult, PasswordStorage, PgpassEntry, TlsConfig, config_dir, connection_names,
-    delete_connection, delete_keyring_entry, keyring_available, keyring_call, keyring_password,
-    load_connection_files, load_connections, load_connections_for, load_main_config, load_pgpass,
-    migrate_connection_to_keyring, rename_connection, save_connection, set_config_dir_override,
-    set_keyring_unavailable, set_keyring_wait_hook, split_url_password, url_names_user,
-    url_with_password,
+    MigrationResult, PasswordStorage, PgpassEntry, TlsConfig, TlsVerifyMode, config_dir,
+    connection_names, delete_connection, delete_keyring_entry, keyring_available, keyring_call,
+    keyring_password, load_connection_files, load_connections, load_connections_for,
+    load_main_config, load_pgpass, migrate_connection_to_keyring, rename_connection,
+    save_connection, set_config_dir_override, set_keyring_unavailable, set_keyring_wait_hook,
+    split_url_password, url_names_user, url_with_password,
 };
 
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]

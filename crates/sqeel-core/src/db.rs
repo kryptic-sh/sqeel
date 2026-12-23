@@ -1,11 +1,11 @@
 use crate::highlight::strip_sql_comments;
 use crate::schema::SchemaNode;
 use crate::state::QueryResult;
-use sqeel_config::{TlsConfig, TlsVerifyMode};
+use sqeel_config::TlsConfig;
 use sqlx::{
     Column, Row, TypeInfo,
-    mysql::{MySqlConnectOptions, MySqlPool, MySqlSslMode},
-    postgres::{PgConnectOptions, PgPool, PgSslMode},
+    mysql::MySqlPool,
+    postgres::PgPool,
     sqlite::{SqliteConnectOptions, SqlitePool},
 };
 use std::str::FromStr;
@@ -111,10 +111,17 @@ impl From<sqlx::Error> for ConnectError {
                 };
                 ConnectError { kind, detail: msg }
             }
-            sqlx::Error::Tls(t) => ConnectError {
-                kind: ConnectErrorKind::Tls,
-                detail: t.to_string(),
-            },
+            sqlx::Error::Tls(t) => {
+                let mut detail = t.to_string();
+                // sqlx's words where the mode requires TLS.
+                if detail.contains("does not support TLS") {
+                    detail = format!("{detail}. {}", crate::tls::NO_SERVER_TLS_HINT);
+                }
+                ConnectError {
+                    kind: ConnectErrorKind::Tls,
+                    detail,
+                }
+            }
             sqlx::Error::Configuration(c) => ConnectError {
                 kind: ConnectErrorKind::Config,
                 detail: c.to_string(),
@@ -135,6 +142,13 @@ fn classify_io(io_err: &std::io::Error, sqlx_err: &sqlx::Error) -> ConnectError 
     use std::io::ErrorKind as K;
     let detail = sqlx_err.to_string();
     let lower = detail.to_lowercase();
+    // A certificate rustls refuses reaches sqlx as an I/O error.
+    if lower.contains("invalid peer certificate") {
+        return ConnectError {
+            kind: ConnectErrorKind::Tls,
+            detail: format!("{detail}. {}", crate::tls::REFUSED_CERTIFICATE_HINT),
+        };
+    }
     // sqlx wraps the resolver error in an opaque `Io(Other)` whose
     // formatted form contains "failed to lookup address" / "name
     // resolution" / "nodename nor servname". Match the message
@@ -183,45 +197,13 @@ pub struct DbConnection {
 impl DbConnection {
     pub async fn connect(url: &str, tls: Option<&TlsConfig>) -> Result<Self, ConnectError> {
         let pool = if url.starts_with("mysql://") || url.starts_with("mariadb://") {
-            let mut opts = MySqlConnectOptions::from_str(url)?;
-            if let Some(tls_cfg) = tls {
-                let ssl_mode = match tls_cfg.verify_mode {
-                    Some(TlsVerifyMode::Skip) => MySqlSslMode::Required,
-                    // Full or unspecified → full hostname + chain verification
-                    Some(TlsVerifyMode::Full) | None => MySqlSslMode::VerifyIdentity,
-                };
-                opts = opts.ssl_mode(ssl_mode);
-                if let Some(ca) = &tls_cfg.ca_cert {
-                    opts = opts.ssl_ca(ca);
-                }
-                if let Some(cert) = &tls_cfg.client_cert {
-                    opts = opts.ssl_client_cert(cert);
-                }
-                if let Some(key) = &tls_cfg.client_key {
-                    opts = opts.ssl_client_key(key);
-                }
-            }
-            Pool::MySql(MySqlPool::connect_with(opts).await?)
+            let opts = crate::tls::mysql_options(url, tls)?;
+            let pool = MySqlPool::connect_with(opts).await;
+            Pool::MySql(pool.map_err(|e| crate::tls::connect_error(e, url, tls))?)
         } else if url.starts_with("postgres://") || url.starts_with("postgresql://") {
-            let mut opts = PgConnectOptions::from_str(url)?;
-            if let Some(tls_cfg) = tls {
-                let ssl_mode = match tls_cfg.verify_mode {
-                    Some(TlsVerifyMode::Skip) => PgSslMode::Require,
-                    // Full or unspecified → full hostname + chain verification
-                    Some(TlsVerifyMode::Full) | None => PgSslMode::VerifyFull,
-                };
-                opts = opts.ssl_mode(ssl_mode);
-                if let Some(ca) = &tls_cfg.ca_cert {
-                    opts = opts.ssl_root_cert(ca);
-                }
-                if let Some(cert) = &tls_cfg.client_cert {
-                    opts = opts.ssl_client_cert(cert);
-                }
-                if let Some(key) = &tls_cfg.client_key {
-                    opts = opts.ssl_client_key(key);
-                }
-            }
-            Pool::Pg(PgPool::connect_with(opts).await?)
+            let opts = crate::tls::pg_options(url, tls)?;
+            let pool = PgPool::connect_with(opts).await;
+            Pool::Pg(pool.map_err(|e| crate::tls::connect_error(e, url, tls))?)
         } else if url.starts_with("sqlite://") || url.starts_with("sqlite:") {
             // Match what every other SQL client does for sqlite: create
             // the DB file if it doesn't exist yet. Stops `--sandbox`
@@ -286,6 +268,26 @@ impl DbConnection {
 
     pub fn is_sqlite(&self) -> bool {
         matches!(self.pool, Pool::Sqlite(_))
+    }
+
+    /// Refuse any further use of the connection. What is running finishes.
+    pub fn close(&self) {
+        // A sqlx pool is closed by the call itself. The future only waits for
+        // its connections to go, which dropping the pool sees to.
+        match &self.pool {
+            Pool::MySql(pool) => {
+                let _closing = pool.close();
+            }
+            Pool::Pg(pool) => {
+                let _closing = pool.close();
+            }
+            Pool::Sqlite(pool) => {
+                let _closing = pool.close();
+            }
+            // A local file: nothing is logged in.
+            #[cfg(feature = "duckdb")]
+            Pool::DuckDb(_) => {}
+        }
     }
 
     pub fn is_duckdb(&self) -> bool {

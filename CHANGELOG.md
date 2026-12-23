@@ -15,6 +15,20 @@ patch bumps.
   a URL with no place for one; `load_connections` also returns warnings for the
   user; `delete_connection` returns a warning when the keyring entry stays;
   `delete_keyring_entry` returns a `Result`. `sqeel-core` re-exports all four.
+- **Breaking for library users:** `sqeel-core`'s `lsp::write_sqls_config` takes
+  the connection's `[tls]` table, `AppState::add_connection_verify_mode` is an
+  `Option<TlsVerifyMode>`, `AppState::pending_reconnect` holds a
+  `ConnectTarget`, and `schema_connect_url` is now `schema_connect_target`.
+- The form's Verify field has a third choice, Default, where a new connection
+  starts: it saves no TLS settings and leaves TLS to the URL. `Left` steps it
+  backwards.
+- `--url` and `DATABASE_URL` take a saved connection's `[tls]` table also when
+  the URL is written another way (another scheme name, the default port spelled
+  out, other parameters), so a script using `-e` may now be refused.
+- Deleting a connection, renaming it, or changing its URL or TLS settings closes
+  its open connection and stops `sqls`: select it again. This also closes a
+  `--url` or `DATABASE_URL` session that took that connection's TLS settings.
+  Before, the old one stayed in use until sqeel was restarted.
 - Editing a connection shows its password in the masked Password field, not in
   the URL. Emptying the field removes the password it showed. One sqeel could
   not read (a locked keyring at startup) is not shown: saving keeps it, warns
@@ -46,6 +60,17 @@ patch bumps.
 - A keyring that does not answer within 30 seconds is given up on instead of
   hanging sqeel, and one that fails at startup is reported. sqeel says when it
   is waiting for the keyring, and drops keys typed meanwhile.
+- Of two connections with one URL, the one you select is the one connected to
+  and named, not the first of them.
+- A retry (`r`) reads the connection as it is now, and says so when it is gone.
+- Switching to a connection `sqls` cannot serve, such as DuckDB, stops it
+  instead of leaving it on the previous one.
+- `sqls` dials a MySQL `socket` URL parameter as sqeel does, not the host.
+- A `ca_cert`, `client_cert` or `client_key` file that cannot be read is named,
+  not reported as "Host not found".
+- `sqls` gets a MySQL user and password decoded, so ones with special characters
+  work, and a raw `@` in a password no longer puts part of it into the host name
+  `sqls` looks up.
 - On Windows, every key press was handled a second time on release: typed text
   came out doubled, and one `d` deleted a connection.
 - A connection file that cannot be read is reported and no longer hides the
@@ -55,6 +80,34 @@ patch bumps.
 
 ### Security
 
+- **The TUI ignored a connection's TLS settings, and `Verify: Full` without
+  certificate paths verified nothing**, with `-e` too (0.8.0 and earlier). In
+  the TUI, Postgres and MySQL connections were encrypted only if the server
+  offered TLS, and no certificate was checked unless the URL asked for it, so a
+  server posing as yours could read the password and the data. The TUI now
+  applies the `[tls]` table as `-e` does, and Full checks the certificate chain
+  and the host name.
+  - **A connection you saved with Full and no certificate paths has no `[tls]`
+    table, so it is still not verified.** Edit it (`e` in the switcher): Verify
+    shows Default. Choose Full and save.
+  - **A connection that worked may now be refused:** one with a `[tls]` table
+    that does not say `skip`, to a server with a self-signed certificate, one
+    from a private CA (also one the operating system trusts, as its store is not
+    read), one that does not name the URL's host, or no TLS at all. A `skip`
+    table for a server without TLS connected in plain text in the TUI, and is
+    now refused too. The error says so. Set `ca_cert` to the CA that signed the
+    certificate, or, if you accept an unchecked server, `verify_mode = "skip"`.
+    For a server without TLS, remove the `[tls]` table, and any `sslmode` or
+    `ssl-mode` in the URL or `PGSSLMODE` that requires TLS.
+  - `verify_mode = "skip"` no longer weakens a `verify-ca`, `verify-full`,
+    `VERIFY_CA` or `VERIFY_IDENTITY` in the URL, or in `PGSSLMODE`.
+- **The `sqls` language server got no TLS settings, and connected to MySQL
+  unencrypted whatever the URL said** (0.8.0 and earlier), so others on the
+  network could read that traffic, and one able to alter it could get the
+  password. It now gets the connection's mode and, for Postgres, its certificate
+  files. For MySQL it cannot check against a CA file: `sqls` is then stopped
+  rather than given the connection, and sqeel says so. If `sqls` was installed
+  and the network to a MySQL server is not trusted, change the password.
 - A connection opened with `--url` or `$DATABASE_URL` was named after the URL,
   **password included**, in the status bar, `session.toml` and the name of its
   results directory. The password is now masked. sqeel masks it in
@@ -68,6 +121,9 @@ patch bumps.
   connection file, which quoted the line holding the URL.
 - A password left in the keyring can no longer be sent to the server of a new
   connection that reuses its name.
+- Each restart of `sqls` left the previous process running, holding its
+  connection and password, until sqeel was closed (0.8.0 and earlier). The files
+  given to it are also deleted when sqeel quits before `sqls` took them.
 - `--sandbox` never touches the OS keyring.
 
 ## [0.8.0] - 2026-12-23

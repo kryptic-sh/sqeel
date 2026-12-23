@@ -7,18 +7,17 @@ use clap::Parser;
 use sqeel_core::{
     AppState,
     config::{
-        ConnectionConfig, KEYRING_WAITING, TlsConfig, load_connection_files, load_connections_for,
-        load_main_config, load_session_data, save_session, set_keyring_wait_hook,
-        split_url_password,
+        KEYRING_WAITING, load_connection_files, load_connections_for, load_main_config,
+        load_session_data, save_session, set_keyring_wait_hook,
     },
-    db::DbConnection,
+    db::{ConnectErrorKind, DbConnection},
     ddl::parse_ddl,
     persistence::{load_result_for, sanitize_conn_slug},
     schema::SchemaNode,
     state::cell_display,
     state::{
-        QueryRequest, ResultsPane, ResultsTab, SchemaLoadRequest, mask_connection_name,
-        mask_db_url_password,
+        ConnectTarget, Dial, QueryRequest, ResultsPane, ResultsTab, SchemaLoadRequest,
+        mask_connection_name, mask_db_url_password, saved_for,
     },
 };
 
@@ -353,7 +352,7 @@ fn main() -> anyhow::Result<()> {
             }
             std::process::exit(2);
         };
-        let tls = saved_tls(&conns, args.connection.as_deref(), &url);
+        let tls = saved_for(&conns, args.connection.as_deref(), &url).and_then(|c| c.tls.as_ref());
         let rt = tokio::runtime::Runtime::new()?;
         let code = rt.block_on(run_headless(
             &url,
@@ -508,10 +507,15 @@ fn main() -> anyhow::Result<()> {
             s.set_status(format!("Connecting to {}…", mask_db_url_password(&url)));
         }
         let connect_state = state.clone();
+        // Without a `--url`, the URL was read from the connection of this name.
+        let target = match &conn_name {
+            Some(name) if args.url.is_none() => ConnectTarget::Saved(name.clone()),
+            _ => ConnectTarget::for_url(&conns, args.connection.as_deref(), &url),
+        };
         rt.spawn(async move {
             connect_and_spawn(
                 &connect_state,
-                &url,
+                target,
                 session_schema_cursor,
                 session_schema_cursor_path,
                 session_schema_expanded_paths,
@@ -551,8 +555,8 @@ fn main() -> anyhow::Result<()> {
         loop {
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             let reconnect = watcher_state.lock().unwrap().pending_reconnect.take();
-            if let Some(url) = reconnect {
-                connect_and_spawn(&watcher_state, &url, 0, None, Vec::new(), 0).await;
+            if let Some(target) = reconnect {
+                connect_and_spawn(&watcher_state, target, 0, None, Vec::new(), 0).await;
             }
 
             let s = watcher_state.lock().unwrap();
@@ -651,7 +655,18 @@ fn main() -> anyhow::Result<()> {
 
     // The TUI draws its own message: a line on stderr would land on its screen.
     set_keyring_wait_hook(None);
-    sqeel_tui::run(state.clone(), !args.no_splash)?;
+    // Applied after the cleanup, which a TUI error must not skip.
+    let ran = sqeel_tui::run(state.clone(), !args.no_splash);
+
+    // Stop the handshakes, then delete an `sqls` config the TUI never took: it
+    // can hold a password.
+    drop(rt);
+    let untaken = state.lock().unwrap().pending_sqls_config.take();
+    if let Some(config) = untaken {
+        // A file left behind cannot be acted on.
+        let _ = std::fs::remove_file(config);
+    }
+    ran?;
 
     // Sandbox-cleanup prompt. The TUI has surrendered the terminal,
     // so a plain stderr prompt + stdin read is fine — the user is
@@ -886,97 +901,85 @@ fn saved_ref_from_tab(t: &ResultsTab) -> Option<sqeel_core::config::SavedResultR
     }
 }
 
-/// The TLS settings `-e` applies to `url`: those of the connection `name`, else
-/// of the saved connection `url` goes to, whichever of the two holds its
-/// password.
-fn saved_tls<'a>(
-    conns: &'a [ConnectionConfig],
-    name: Option<&str>,
-    url: &str,
-) -> Option<&'a TlsConfig> {
-    let bare = split_url_password(url).0;
-    conns
-        .iter()
-        .find(|c| Some(c.name.as_str()) == name)
-        .or_else(|| conns.iter().find(|c| split_url_password(&c.url).0 == bare))
-        .and_then(|c| c.tls.as_ref())
-}
-
-/// The name `url` goes by: the saved connection's, else the URL with its
-/// passwords masked. The name reaches the screen, the session file, the history
-/// and the results directory.
-fn connection_name(conns: &[ConnectionConfig], url: &str) -> String {
-    conns
-        .iter()
-        .find(|c| c.url == url)
-        .map_or_else(|| mask_db_url_password(url), |c| c.name.clone())
-}
-
 async fn connect_and_spawn(
     state: &Arc<std::sync::Mutex<AppState>>,
-    url: &str,
+    target: ConnectTarget,
     session_schema_cursor: usize,
     session_schema_cursor_path: Option<String>,
     session_schema_expanded_paths: Vec<String>,
     session_active_tab: usize,
 ) {
-    {
+    let dial = {
         let mut s = state.lock().unwrap();
         s.schema_connecting = true;
-    }
-    match DbConnection::connect(url, None).await {
-        Ok(conn) => {
-            {
-                let mut s = state.lock().unwrap();
-                let conn_name = connection_name(&s.available_connections, url);
-                // Wipe any previous failure now that we're back online.
-                s.schema_connecting = false;
-                s.schema_connect_error = None;
-                s.schema_connect_error_kind = None;
-                s.schema_connect_url = None;
-                s.show_connect_error_popup = false;
-                s.set_status(format!("Connected: {conn_name}"));
-                // Tabs are connection-agnostic now — main() already
-                // populated them on startup. Don't reload here; that
-                // would clobber any edits the user made while waiting
-                // for the handshake.
-                let already_loaded = !s.tabs.is_empty();
-                s.active_connection = Some(conn_name.clone());
-                s.active_dialect = sqeel_core::highlight::Dialect::from_url(url);
-                // Generate a sqls config from the active URL so the
-                // LSP can resolve schema + emit useful diagnostics.
-                // Main loop picks up `pending_sqls_config` and restarts
-                // the LSP with `--config=<path>`.
-                if let Ok(cfg) = sqeel_core::lsp::write_sqls_config(url) {
-                    s.pending_sqls_config = Some(cfg);
-                }
-                if !already_loaded {
-                    s.load_tabs();
-                    if session_active_tab < s.tabs.len() {
-                        s.switch_to_tab(session_active_tab);
-                    }
-                }
-                // Mark loading so the session watcher won't persist the
-                // empty schema_expanded_paths before the loader has had a
-                // chance to restore them from the session file.
-                s.schema_loading = true;
-            }
-            let conn_name = {
-                let s = state.lock().unwrap();
-                s.active_connection.clone().unwrap_or_default()
-            };
-            spawn_executor(
-                state.clone(),
-                conn,
-                conn_name,
-                session_schema_cursor,
-                session_schema_cursor_path,
-                session_schema_expanded_paths,
-            );
+        target.dial(&s.available_connections)
+    };
+    let connected = match dial {
+        Ok(dial) => {
+            let conn = DbConnection::connect(&dial.url, dial.tls.as_ref()).await;
+            conn.map(|conn| (conn, dial))
+                .map_err(|e| (e.kind, e.to_string()))
         }
-        Err(e) => {
-            let kind = e.kind;
-            let msg = format!("{e}");
+        Err(gone) => Err((ConnectErrorKind::Other, gone)),
+    };
+    match connected {
+        Ok((conn, dial)) => {
+            // Written before the state is locked, as it is file I/O.
+            let sqls = sqeel_core::lsp::write_sqls_config(&dial.url, dial.tls.as_ref());
+            // One lock from the check to the registration, so that no edit or
+            // switch comes between them.
+            let stale_sqls = {
+                let mut s = state.lock().unwrap();
+                if s.requeue_if_changed(&target, &dial) {
+                    sqls.ok()
+                } else {
+                    // Wipe any previous failure now that we're back online.
+                    s.schema_connecting = false;
+                    s.schema_connect_error = None;
+                    s.schema_connect_error_kind = None;
+                    s.schema_connect_target = None;
+                    s.show_connect_error_popup = false;
+                    s.set_status(format!("Connected: {}", dial.name));
+                    // Tabs are connection-agnostic now — main() already
+                    // populated them on startup. Don't reload here; that
+                    // would clobber any edits the user made while waiting
+                    // for the handshake.
+                    let already_loaded = !s.tabs.is_empty();
+                    s.active_connection = Some(dial.name.clone());
+                    s.active_dialect = sqeel_core::highlight::Dialect::from_url(&dial.url);
+                    // Give `sqls` the connection, so that the LSP can resolve
+                    // schema and emit useful diagnostics. Main loop picks up
+                    // `pending_sqls_config` and restarts the LSP with
+                    // `--config=<path>`.
+                    let stale = s.queue_sqls(sqls);
+                    if !already_loaded {
+                        s.load_tabs();
+                        if session_active_tab < s.tabs.len() {
+                            s.switch_to_tab(session_active_tab);
+                        }
+                    }
+                    // Mark loading so the session watcher won't persist the
+                    // empty schema_expanded_paths before the loader has had a
+                    // chance to restore them from the session file.
+                    s.schema_loading = true;
+                    spawn_executor(
+                        state,
+                        &mut s,
+                        conn,
+                        &dial,
+                        session_schema_cursor,
+                        session_schema_cursor_path,
+                        session_schema_expanded_paths,
+                    );
+                    stale
+                }
+            };
+            if let Some(config) = stale_sqls {
+                // It can hold a password; a file left behind cannot be acted on.
+                let _ = std::fs::remove_file(config);
+            }
+        }
+        Err((kind, msg)) => {
             let mut s = state.lock().unwrap();
             // Cancel pending "connecting"/"loading" state and surface
             // the failure in the sidebar so the user isn't stuck
@@ -989,7 +992,7 @@ async fn connect_and_spawn(
             s.schema_loading = false;
             s.schema_connect_error = Some(msg);
             s.schema_connect_error_kind = Some(kind);
-            s.schema_connect_url = Some(url.to_string());
+            s.schema_connect_target = Some(target);
         }
     }
 }
@@ -1012,18 +1015,23 @@ async fn persist_result_off_lock(
         .and_then(|res| res.ok())
 }
 
+/// Register `conn` as the live connection `dial` names, under the lock `s`
+/// that found it still wanted, and start its tasks.
 fn spawn_executor(
-    state: Arc<std::sync::Mutex<AppState>>,
+    state: &Arc<std::sync::Mutex<AppState>>,
+    s: &mut AppState,
     conn: DbConnection,
-    conn_name: String,
+    dial: &Dial,
     session_schema_cursor: usize,
     session_schema_cursor_path: Option<String>,
     session_schema_expanded_paths: Vec<String>,
 ) {
+    let state = state.clone();
     let conn = Arc::new(conn);
     let (tx, mut rx) = tokio::sync::mpsc::channel::<QueryRequest>(8);
-    state.lock().unwrap().query_tx = Some(tx.clone());
+    s.query_tx = Some(tx.clone());
 
+    let conn_name = dial.name.clone();
     let conn_slug = sanitize_conn_slug(&conn_name);
     let query_tx_for_registry = tx;
 
@@ -1035,40 +1043,40 @@ fn spawn_executor(
     // Bounded to 64 to prevent OOM from burst schema expansions. The
     // in-flight dedup in `request_schema_load` prevents starvation.
     let (load_tx, load_rx) = tokio::sync::mpsc::channel::<SchemaLoadRequest>(64);
-    {
-        let mut s = state.lock().unwrap();
-        s.schema_load_tx = Some(load_tx.clone());
-        // Register this connection's live handles so tab switches back to
-        // it are a channel swap instead of a reconnect. Keyed by name; a
-        // reconnect of the same name replaces the entry and the orphaned
-        // executor/loader wind down when their senders drop.
-        if !conn_name.is_empty() {
-            s.connection_registry.insert(
-                conn_name.clone(),
-                sqeel_core::state::ConnHandles {
-                    query_tx: query_tx_for_registry.clone(),
-                    schema_load_tx: load_tx.clone(),
-                },
-            );
-        }
-        // Kick off the initial db list; toggles after that drive further loads.
-        s.request_schema_load(SchemaLoadRequest::Databases);
-
-        // If the session restored expanded db/table nodes from cache, fire
-        // lazy loads for them so the user sees fresh data for whatever was
-        // open last time. Collect first so we don't hold the lock across sends.
-        let pending: Vec<SchemaLoadRequest> = collect_expanded_load_requests(&s.schema_nodes);
-        s.request_schema_loads(pending);
+    // Weak, so that the loader ends, and lets the pool go, with the senders.
+    let loader_tx = load_tx.downgrade();
+    s.schema_load_tx = Some(load_tx.clone());
+    // Register this connection's live handles so tab switches back to
+    // it are a channel swap instead of a reconnect. Keyed by name; a
+    // reconnect of the same name replaces the entry and the orphaned
+    // executor/loader wind down when their senders drop.
+    if !conn_name.is_empty() {
+        s.connection_registry.insert(
+            conn_name.clone(),
+            sqeel_core::state::ConnHandles {
+                query_tx: query_tx_for_registry,
+                schema_load_tx: load_tx,
+                conn: Some(conn.clone()),
+                tls_of: dial.tls_of.clone(),
+            },
+        );
     }
+    // Kick off the initial db list; toggles after that drive further loads.
+    s.request_schema_load(SchemaLoadRequest::Databases);
+
+    // If the session restored expanded db/table nodes from cache, fire
+    // lazy loads for them so the user sees fresh data for whatever was
+    // open last time. Collect first: `s` cannot be read while it sends.
+    let pending: Vec<SchemaLoadRequest> = collect_expanded_load_requests(&s.schema_nodes);
+    s.request_schema_loads(pending);
 
     let schema_conn = conn.clone();
     let schema_state = state.clone();
     tokio::spawn(schema_loader_task(
         schema_conn,
         schema_state,
-        conn_name.clone(),
         load_rx,
-        load_tx,
+        loader_tx,
         session_schema_cursor,
         session_schema_cursor_path,
         session_schema_expanded_paths,
@@ -1294,13 +1302,11 @@ fn collect_expanded_load_requests(nodes: &[SchemaNode]) -> Vec<SchemaLoadRequest
 /// Long-lived task that services lazy-load requests from the sidebar. Runs
 /// each request inside a Semaphore-gated spawn so opening many nodes in a
 /// row doesn't hammer the connection pool.
-#[allow(clippy::too_many_arguments)]
 async fn schema_loader_task(
     conn: Arc<DbConnection>,
     state: Arc<std::sync::Mutex<AppState>>,
-    conn_name: String,
     mut rx: tokio::sync::mpsc::Receiver<SchemaLoadRequest>,
-    tx: tokio::sync::mpsc::Sender<SchemaLoadRequest>,
+    tx: tokio::sync::mpsc::WeakSender<SchemaLoadRequest>,
     session_schema_cursor: usize,
     session_schema_cursor_path: Option<String>,
     session_schema_expanded_paths: Vec<String>,
@@ -1327,21 +1333,30 @@ async fn schema_loader_task(
         }
         let session_expanded = session_schema_expanded_paths.clone();
         let session_cursor_path = session_schema_cursor_path.clone();
-        let conn_name = conn_name.clone();
         tokio::spawn(async move {
             let _permit = permit;
             let finish_req = req.clone();
-            // Per-tab connections: this loader serves ONE named connection.
-            // If another connection became active (tab switch) the fetched
+            // Per-tab connections: this loader serves ONE connection. If
+            // another became active (tab switch, edit, delete) the fetched
             // data must not be spliced into the sidebar — it describes a
-            // different database. Bookkeeping still runs so the spinner
-            // counters stay sane.
-            let still_active = || {
-                conn_name.is_empty()
-                    || state.lock().unwrap().active_connection.as_deref()
-                        == Some(conn_name.as_str())
+            // different database. Its channel tells it apart, also from a
+            // later connection of the same name. Bookkeeping still runs so
+            // the spinner counters stay sane.
+            let still_active = |s: &AppState| {
+                req_tx.upgrade().is_some_and(|mine| {
+                    s.schema_load_tx
+                        .as_ref()
+                        .is_some_and(|active| active.same_channel(&mine))
+                })
             };
-            if !still_active() {
+            let send = |req: SchemaLoadRequest| {
+                if let Some(tx) = req_tx.upgrade()
+                    && let Err(e) = tx.try_send(req)
+                {
+                    tracing::warn!("schema follow-up send failed: {e}");
+                }
+            };
+            if !still_active(&state.lock().unwrap()) {
                 state.lock().unwrap().finish_schema_load(&finish_req);
                 return;
             }
@@ -1356,8 +1371,8 @@ async fn schema_loader_task(
                                     _ => None,
                                 })
                                 .collect();
-                            if still_active() {
-                                let mut s = state.lock().unwrap();
+                            let mut s = state.lock().unwrap();
+                            if still_active(&s) {
                                 s.merge_db_list(&names);
                                 if apply_saved_expansion {
                                     s.restore_schema_expanded_paths(&session_expanded);
@@ -1372,21 +1387,17 @@ async fn schema_loader_task(
                                     }
                                     // Queue follow-up Tables requests for any
                                     // db that's currently expanded.
-                                    let follow_ups =
-                                        collect_expanded_load_requests(&s.schema_nodes);
-                                    for f in follow_ups {
-                                        if let Err(e) = req_tx.try_send(f) {
-                                            tracing::warn!("schema follow-up send failed: {e}");
-                                        }
-                                    }
+                                    collect_expanded_load_requests(&s.schema_nodes)
+                                        .into_iter()
+                                        .for_each(send);
                                 }
                             }
                         }
                         Err(e) => {
-                            state
-                                .lock()
-                                .unwrap()
-                                .set_status(format!("Schema load failed: {e}"));
+                            let mut s = state.lock().unwrap();
+                            if still_active(&s) {
+                                s.set_status(format!("Schema load failed: {e}"));
+                            }
                         }
                     }
                 }
@@ -1396,8 +1407,8 @@ async fn schema_loader_task(
                             // set_db_tables may reuse existing Table nodes; we
                             // then need to queue Columns for any of those that
                             // the user already had expanded.
-                            let follow_ups: Vec<SchemaLoadRequest> = if still_active() {
-                                let mut s = state.lock().unwrap();
+                            let mut s = state.lock().unwrap();
+                            if still_active(&s) {
                                 s.set_db_tables(&db, &table_names);
                                 collect_expanded_load_requests(&s.schema_nodes)
                                     .into_iter()
@@ -1405,21 +1416,14 @@ async fn schema_loader_task(
                                         SchemaLoadRequest::Columns { db: rd, .. } => rd == &db,
                                         _ => false,
                                     })
-                                    .collect()
-                            } else {
-                                Vec::new()
-                            };
-                            for f in follow_ups {
-                                if let Err(e) = req_tx.try_send(f) {
-                                    tracing::warn!("schema follow-up send failed: {e}");
-                                }
+                                    .for_each(send);
                             }
                         }
                         Err(e) => {
-                            state
-                                .lock()
-                                .unwrap()
-                                .set_status(format!("Tables load failed ({db}): {e}"));
+                            let mut s = state.lock().unwrap();
+                            if still_active(&s) {
+                                s.set_status(format!("Tables load failed ({db}): {e}"));
+                            }
                         }
                     }
                 }
@@ -1455,11 +1459,9 @@ async fn schema_loader_task(
                             ref_cols: f.ref_cols,
                         })
                         .collect();
-                    if still_active() {
-                        state
-                            .lock()
-                            .unwrap()
-                            .set_table_relations(&db, &table, col_nodes, idx_nodes, fk_nodes);
+                    let mut s = state.lock().unwrap();
+                    if still_active(&s) {
+                        s.set_table_relations(&db, &table, col_nodes, idx_nodes, fk_nodes);
                     }
                 }
             }
@@ -1472,31 +1474,277 @@ async fn schema_loader_task(
 mod cli_tests {
     use super::*;
     use clap::CommandFactory;
+    use sqeel_core::config::{ConnectionConfig, TlsConfig};
+    use sqeel_core::state::{SqlsStop, TabEntry};
+
+    /// Run one handshake of the TUI on `rt`.
+    fn dial(
+        rt: &tokio::runtime::Runtime,
+        state: &Arc<std::sync::Mutex<AppState>>,
+        target: ConnectTarget,
+    ) {
+        rt.block_on(connect_and_spawn(state, target, 0, None, Vec::new(), 0));
+    }
+
+    /// The refused connection is not dialled again once it is gone, and never
+    /// without its table.
+    #[test]
+    fn the_tui_dials_a_connection_only_under_its_tls_table() {
+        use std::io::{Read as _, Write as _};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        // A PostgreSQL server without TLS: it answers the TLS request with `N`.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let dialled = Arc::new(AtomicUsize::new(0));
+        let counter = dialled.clone();
+        std::thread::spawn(move || {
+            for socket in listener.incoming() {
+                let mut socket = socket.unwrap();
+                counter.fetch_add(1, Ordering::SeqCst);
+                let mut request = [0; 8];
+                socket.read_exact(&mut request).unwrap();
+                socket.write_all(b"N").unwrap();
+            }
+        });
+        let state = AppState::new();
+        state
+            .lock()
+            .unwrap()
+            .set_available_connections(vec![ConnectionConfig {
+                name: "verified".into(),
+                url: format!("postgres://u:s3cret@127.0.0.1:{port}/db"),
+                tls: Some(TlsConfig::default()),
+            }]);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+
+        dial(&rt, &state, ConnectTarget::Saved("verified".into()));
+        let retry = {
+            let mut s = state.lock().unwrap();
+            assert_eq!(
+                s.schema_connect_error_kind,
+                Some(ConnectErrorKind::Tls),
+                "{:?}",
+                s.schema_connect_error
+            );
+            s.available_connections.clear();
+            assert!(s.retry_connection());
+            s.pending_reconnect.take().expect("a retry")
+        };
+        dial(&rt, &state, retry);
+
+        let s = state.lock().unwrap();
+        let error = s.schema_connect_error.clone().expect("refused");
+        assert!(error.contains("`verified` is gone"), "{error}");
+        assert_eq!(dialled.load(Ordering::SeqCst), 1);
+    }
+
+    /// A state with a tab open, which keeps a handshake from reading the disk.
+    fn state_with_a_tab() -> Arc<std::sync::Mutex<AppState>> {
+        let state = AppState::new();
+        state.lock().unwrap().tabs.push(TabEntry {
+            name: "t.sql".into(),
+            content: None,
+            last_accessed: None,
+            cursor: None,
+            dirty: false,
+            connection: None,
+        });
+        state
+    }
+
+    fn connection(name: &str, url: &str) -> ConnectionConfig {
+        ConnectionConfig {
+            name: name.into(),
+            url: url.into(),
+            tls: None,
+        }
+    }
+
+    /// A config dir for the tests that write connection files. The first call
+    /// wins for the process.
+    fn use_temp_config_dir() {
+        static DIR: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+        DIR.get_or_init(|| {
+            let dir = tempfile::tempdir().expect("config tempdir");
+            sqeel_core::config::set_config_dir_override(dir.path().to_path_buf());
+            dir
+        });
+    }
+
+    /// Save a connection through the form, without the handshake that queues.
+    fn save(state: &Arc<std::sync::Mutex<AppState>>, name: &str, url: &str) {
+        let mut s = state.lock().unwrap();
+        s.add_connection_name = name.into();
+        s.add_connection_url = url.into();
+        s.save_new_connection().expect("saved");
+        s.pending_reconnect = None;
+    }
+
+    /// Delete the first connection of the switcher, as two presses of `d` do.
+    fn delete_first_connection(state: &Arc<std::sync::Mutex<AppState>>) {
+        let mut s = state.lock().unwrap();
+        s.delete_selected_connection().expect("armed");
+        s.delete_selected_connection().expect("deleted");
+    }
+
+    fn pool_of(state: &Arc<std::sync::Mutex<AppState>>, name: &str) -> Arc<DbConnection> {
+        let s = state.lock().unwrap();
+        s.connection_registry[name].conn.clone().expect("a pool")
+    }
+
+    /// Delete the `sqls` config a handshake queued, as no TUI takes it here.
+    fn discard_sqls(state: &Arc<std::sync::Mutex<AppState>>) {
+        if let Some(config) = state.lock().unwrap().pending_sqls_config.take() {
+            let _ = std::fs::remove_file(config);
+        }
+    }
+
+    /// Wait for the last holder of a connection to drop it.
+    fn wait_until_gone(rt: &tokio::runtime::Runtime, held: &std::sync::Weak<DbConnection>) {
+        rt.block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                while held.strong_count() > 0 {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("the executor and the loader let the connection go");
+        });
+    }
 
     #[test]
-    fn tls_settings_follow_a_url_that_carries_the_password() {
-        let tls = TlsConfig {
-            ca_cert: Some(PathBuf::from("ca.pem")),
-            ..TlsConfig::default()
-        };
-        let conns = [ConnectionConfig {
-            name: "prod".into(),
-            url: "postgres://u@h/db".into(),
-            tls: Some(tls.clone()),
-        }];
+    fn of_two_connections_to_one_url_the_chosen_one_is_registered() {
+        let state = state_with_a_tab();
+        state.lock().unwrap().set_available_connections(vec![
+            connection("first", "sqlite::memory:"),
+            connection("second", "sqlite::memory:"),
+        ]);
+        let rt = tokio::runtime::Runtime::new().unwrap();
 
-        assert_eq!(
-            saved_tls(&conns, None, "postgres://u:s3cret@h/db"),
-            Some(&tls)
+        dial(&rt, &state, ConnectTarget::Saved("second".into()));
+        discard_sqls(&state);
+
+        let s = state.lock().unwrap();
+        assert_eq!(s.active_connection.as_deref(), Some("second"));
+        assert!(s.connection_registry.contains_key("second"));
+    }
+
+    #[test]
+    fn a_deleted_connection_lets_its_pool_go() {
+        use_temp_config_dir();
+        let state = state_with_a_tab();
+        save(&state, "doomed", "sqlite::memory:");
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        dial(&rt, &state, ConnectTarget::Saved("doomed".into()));
+        discard_sqls(&state);
+        let pool = pool_of(&state, "doomed");
+
+        delete_first_connection(&state);
+
+        assert!(state.lock().unwrap().query_tx.is_none());
+        assert!(
+            rt.block_on(pool.execute_with_limit("SELECT 1", 1)).is_err(),
+            "nothing more goes over it"
         );
-        assert_eq!(
-            saved_tls(&conns, None, "postgres://u:s3cret@other/db"),
-            None
+        let held = Arc::downgrade(&pool);
+        drop(pool);
+        wait_until_gone(&rt, &held);
+    }
+
+    #[test]
+    fn a_replaced_connections_loader_leaves_the_sidebar_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let url = |file: &str| format!("sqlite://{}", dir.path().join(file).display());
+        rt.block_on(async {
+            let db = DbConnection::connect(&url("old.db"), None)
+                .await
+                .expect("a new file");
+            db.execute_with_limit("CREATE TABLE old_only (x)", 1)
+                .await
+                .expect("a table");
+        });
+        let state = state_with_a_tab();
+        state
+            .lock()
+            .unwrap()
+            .set_available_connections(vec![connection("moved", &url("old.db"))]);
+        dial(&rt, &state, ConnectTarget::Saved("moved".into()));
+        let (old_loads, old_pool) = {
+            let s = state.lock().unwrap();
+            let handles = &s.connection_registry["moved"];
+            let pool = handles.conn.as_ref().expect("a pool");
+            (handles.schema_load_tx.clone(), Arc::downgrade(pool))
+        };
+
+        // The name now goes elsewhere, and a new pool is registered under it.
+        state.lock().unwrap().available_connections = vec![connection("moved", &url("new.db"))];
+        dial(&rt, &state, ConnectTarget::Saved("moved".into()));
+        discard_sqls(&state);
+        state.lock().unwrap().merge_db_list(&["main".into()]);
+        // A load the old loader has yet to serve.
+        old_loads
+            .try_send(SchemaLoadRequest::Tables { db: "main".into() })
+            .expect("the old loader runs");
+        drop(old_loads);
+        wait_until_gone(&rt, &old_pool);
+
+        let s = state.lock().unwrap();
+        assert!(
+            s.schema_nodes
+                .iter()
+                .all(|n| matches!(n, SchemaNode::Database { tables, .. } if tables.is_empty())),
+            "the old connection's tables reached the sidebar"
         );
-        assert_eq!(
-            saved_tls(&conns, Some("prod"), "postgres://else/db"),
-            Some(&tls)
+    }
+
+    #[test]
+    fn a_delete_closes_the_url_session_that_took_its_table() {
+        use_temp_config_dir();
+        let state = state_with_a_tab();
+        save(&state, "prod", "sqlite://never-dialled.db");
+        let target = ConnectTarget::for_url(
+            &state.lock().unwrap().available_connections,
+            Some("prod"),
+            "sqlite::memory:",
         );
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        dial(&rt, &state, target);
+        discard_sqls(&state);
+        let session = state.lock().unwrap().active_connection.clone();
+        let session = session.expect("connected");
+        let pool = pool_of(&state, &session);
+
+        delete_first_connection(&state);
+
+        {
+            let s = state.lock().unwrap();
+            assert!(!s.connection_registry.contains_key(&session));
+            assert!(s.query_tx.is_none());
+        }
+        assert!(rt.block_on(pool.execute_with_limit("SELECT 1", 1)).is_err());
+    }
+
+    #[test]
+    fn a_switch_to_a_connection_sqls_cannot_serve_stops_it() {
+        let state = state_with_a_tab();
+        state.lock().unwrap().set_available_connections(vec![
+            connection("lite", "sqlite::memory:"),
+            connection("duck", "duckdb::memory:"),
+        ]);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        dial(&rt, &state, ConnectTarget::Saved("lite".into()));
+        let queued = state.lock().unwrap().pending_sqls_config.clone();
+        let queued = queued.expect("a config for sqls");
+
+        dial(&rt, &state, ConnectTarget::Saved("duck".into()));
+
+        let s = state.lock().unwrap();
+        assert_eq!(s.active_connection.as_deref(), Some("duck"));
+        assert_eq!(s.pending_sqls_stop, Some(SqlsStop::Closed));
+        assert_eq!(s.pending_sqls_config, None);
+        assert!(!queued.exists(), "it can hold a password");
     }
 
     #[test]
@@ -1570,7 +1818,10 @@ mod cli_tests {
             "postgres://u:s3cret@h/db",
             "postgres://u@h/db?password=s3cret",
         ] {
-            let name = connection_name(&[], url);
+            let name = ConnectTarget::for_url(&[], None, url)
+                .dial(&[])
+                .expect("an unsaved URL")
+                .name;
             assert!(!name.contains("s3cret"), "{name}");
             assert!(!sanitize_conn_slug(&name).contains("s3cret"), "{name}");
         }

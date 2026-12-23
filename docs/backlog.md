@@ -148,18 +148,6 @@ history.
   resolving with "failed to select a version for `cc`".
   `cargo tree -i cc --target all` shows both requirements.
 
-## TLS in the TUI
-
-The changelog's Known limitations for 0.8.0 states it to users. A fix is planned
-for a later release, and needs no new dependency.
-
-`connect_and_spawn` calls `DbConnection::connect(url, None)`; `build_tls_config`
-returns `None` for `Full` with no certificate paths, so that choice verifies
-nothing even with `-e`; `write_sqls_config` passes `sqls` no TLS settings, and
-drops a MySQL URL's parameters, so that connection is unencrypted. A fix for
-`sqls` has to set the Go driver's own `tls` option in the DSN; forwarding
-`ssl-mode` won't work.
-
 ## Saved connections and passwords
 
 - No test runs a real OS keyring: the tests use the mock store, and CI only
@@ -180,6 +168,22 @@ renderer uses for a single result tab.
 - `destructive_guard_covers_run_all_batch` ends by counting the remaining rows
   but never checks that the count is 0. Its `DELETE OK` check is the only sign
   that the DELETE ran.
+
+## Connections and `sqls`: what no test covers
+
+- No test runs the TUI loop (`run_loop` in `crates/sqeel-tui/src/lib.rs`) that
+  takes `pending_sqls_stop` and `pending_sqls_config`: stopping `sqls`,
+  discarding a restart in flight and deleting the config files.
+- No test runs `sqls` itself, or a MySQL or Postgres server that accepts a
+  login. The split rule of the MySQL DSN built for `sqls` was checked in the
+  source of go-sql-driver 1.7.1 (`sqls` 0.2.45) and 1.10.0 (`sqls` 0.2.48).
+- No test covers an edit between the check that a dialled connection is still
+  wanted and its registration (`connect_and_spawn` in
+  `apps/sqeel/src/bin/sqeel.rs`): both happen under one lock, which a test
+  cannot get between.
+- Editing or deleting a DuckDB connection does not stop statements already
+  queued on it: they run on the old file. `DbConnection::close` closes only the
+  sqlx pools.
 
 ## Stale docs and a dead file
 

@@ -3595,18 +3595,14 @@ pub(crate) fn draw_add_connection(
             client_key_row,
         );
 
-        // VerifyMode row: two toggle chips — active one is REVERSED, inactive is DIM.
+        // VerifyMode row: toggle chips — the chosen one is REVERSED, the others DIM.
         let verify_focused = focused == AddConnectionField::VerifyMode;
-        let is_full = state.add_connection_verify_mode == TlsVerifyMode::Full;
-        let full_style = if is_full {
-            bg.add_modifier(Modifier::REVERSED)
-        } else {
-            bg.add_modifier(Modifier::DIM)
-        };
-        let skip_style = if !is_full {
-            bg.add_modifier(Modifier::REVERSED)
-        } else {
-            bg.add_modifier(Modifier::DIM)
+        let chip_style = |mode: Option<TlsVerifyMode>| {
+            if state.add_connection_verify_mode == mode {
+                bg.add_modifier(Modifier::REVERSED)
+            } else {
+                bg.add_modifier(Modifier::DIM)
+            }
         };
         let verify_label_style = if verify_focused {
             bg.add_modifier(Modifier::REVERSED)
@@ -3615,9 +3611,11 @@ pub(crate) fn draw_add_connection(
         };
         let verify_line = Line::from(vec![
             Span::styled(verify_label, verify_label_style),
-            Span::styled(" Full ", full_style),
+            Span::styled(" Default ", chip_style(None)),
             Span::styled("  ", bg),
-            Span::styled(" Skip ", skip_style),
+            Span::styled(" Full ", chip_style(Some(TlsVerifyMode::Full))),
+            Span::styled("  ", bg),
+            Span::styled(" Skip ", chip_style(Some(TlsVerifyMode::Skip))),
         ]);
         f.render_widget(Paragraph::new(verify_line), verify_row);
 
@@ -3661,7 +3659,7 @@ pub(crate) fn draw_add_connection(
     }
     let hint_y = popup.y + 7 + tls_offset + extra;
     let hint_text = if focused == AddConnectionField::VerifyMode {
-        "Space/Enter toggle · Tab next field · Esc cancel"
+        "Space/Enter toggle · Default: URL decides, Full with certs"
     } else if focused == AddConnectionField::Url {
         "URL: mysql:// postgres:// sqlite: duckdb::memory: duckdb:/path"
     } else {
@@ -3712,13 +3710,13 @@ pub(crate) fn draw_add_connection(
             )
         }
         AddConnectionField::VerifyMode => {
-            // Position cursor on the active chip: "Full" starts at label_w+1,
-            // "Skip" starts at label_w+9 (label_w + " Full " (6) + "  " (2) + " "(1)).
+            // Position cursor on the chosen chip's first letter: each chip is
+            // its name between spaces, with two spaces between chips.
             let row = verify_row.unwrap_or(pw_row);
-            let chip_offset: u16 = if state.add_connection_verify_mode == TlsVerifyMode::Full {
-                label_w + 1
-            } else {
-                label_w + 9
+            let chip_offset: u16 = match state.add_connection_verify_mode {
+                None => label_w + 1,
+                Some(TlsVerifyMode::Full) => label_w + 12,
+                Some(TlsVerifyMode::Skip) => label_w + 20,
             };
             (row.x + chip_offset, row.y)
         }

@@ -172,7 +172,8 @@ use sqeel_core::{
     lsp::{LspClient, LspEvent},
     schema::{self, SchemaItemKind, SchemaTreeItem, SubGroup},
     state::{
-        AddConnectionField, Focus, KeybindingMode, ResultsCursor, ResultsPane, TabEntry, VimMode,
+        AddConnectionField, Focus, KeybindingMode, ResultsCursor, ResultsPane, SqlsStop, TabEntry,
+        VimMode,
     },
 };
 use theme::ui;
@@ -621,6 +622,8 @@ async fn run_loop(
     let (lsp_restart_tx, mut lsp_restart_rx) =
         tokio::sync::mpsc::unbounded_channel::<anyhow::Result<LspClient>>();
     let mut lsp_restart_in_flight = false;
+    // Set where the restart in flight is for a connection `sqls` has lost.
+    let mut lsp_restart_outdated = false;
     // The sqls config file currently handed to a running sqls server.
     // `SqlsConfigFile` removes it on drop — when the server is replaced
     // or the loop exits — so credentials never accumulate in /tmp.
@@ -1337,6 +1340,23 @@ async fn run_loop(
             needs_redraw = true;
         }
 
+        // `sqls` may not stay on its connection: stop it, and a restart still
+        // on its way.
+        let sqls_stop = state.lock().unwrap().pending_sqls_stop.take();
+        if let Some(why) = sqls_stop {
+            lsp = None; // dropping it shuts sqls down
+            lsp_config_path = None;
+            lsp_restart_outdated = lsp_restart_in_flight;
+            let mut s = state.lock().unwrap();
+            s.lsp_diagnostics.clear();
+            if let SqlsStop::Refused(reason) = why
+                && lsp_resolved_binary.is_some()
+            {
+                s.add_notice(format!("⚠ sqls: {reason}"));
+            }
+            needs_redraw = true;
+        }
+
         // When a DB connection resolves, `connect_and_spawn` writes a
         // sqls config file and parks the path on the state. Spawn the
         // LSP restart off the main loop so the 100-500ms process spawn
@@ -1345,7 +1365,7 @@ async fn run_loop(
         if !lsp_restart_in_flight {
             let pending_cfg = state.lock().unwrap().pending_sqls_config.take();
             if let Some(cfg_path) = pending_cfg {
-                lsp = None; // kill_on_drop SIGKILLs the previous sqls
+                lsp = None; // dropping it shuts the previous sqls down
                 // The previous server is dead and read its config at
                 // startup; replacing the guard removes that credential-
                 // bearing file.
@@ -1374,6 +1394,9 @@ async fn run_loop(
         // inline.
         while let Ok(result) = lsp_restart_rx.try_recv() {
             lsp_restart_in_flight = false;
+            if std::mem::take(&mut lsp_restart_outdated) {
+                continue;
+            }
             if let Ok(mut client) = result {
                 let content = editor.content();
                 let _ = client.open_document(active_lsp_uri.clone(), &content).await;
@@ -3249,7 +3272,10 @@ async fn run_loop(
                         }
                         (KeyModifiers::NONE, KeyCode::Left) => {
                             if verify_mode_active {
-                                state.lock().unwrap().add_connection_toggle_verify_mode();
+                                state
+                                    .lock()
+                                    .unwrap()
+                                    .add_connection_toggle_verify_mode_back();
                             } else {
                                 state.lock().unwrap().add_connection_left();
                             }
@@ -4662,7 +4688,10 @@ mod tests {
         s.open_connection_switcher();
         let url = s.confirm_connection_switch();
         assert_eq!(url, Some("mysql://localhost/mydb".into()));
-        assert_eq!(s.pending_reconnect, Some("mysql://localhost/mydb".into()));
+        assert_eq!(
+            s.pending_reconnect,
+            Some(sqeel_core::state::ConnectTarget::Saved("local".into()))
+        );
         assert!(!s.show_connection_switcher);
     }
 

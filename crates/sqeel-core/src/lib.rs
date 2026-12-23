@@ -8,5 +8,6 @@ pub mod persistence;
 pub mod safety;
 pub mod schema;
 pub mod state;
+mod tls;
 
 pub use state::AppState;

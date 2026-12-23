@@ -253,11 +253,30 @@ it does not answer or refuses the write, or when the URL names no user. A
 password you write in a URL by hand stays there until one of the two moves
 above. `--sandbox` never uses the keyring.
 
-The TUI ignores a connection's saved TLS settings; only `-e` applies them, and
-`Full` with no certificate paths saves none. To have the server's certificate
-verified, put `sslmode=verify-full` (Postgres) or `ssl-mode=VERIFY_IDENTITY`
-(MySQL) in the URL, with `sslrootcert` or `ssl-ca` for a private CA. For MySQL,
-the `sqls` language server still connects unencrypted.
+### TLS
+
+A MySQL or Postgres connection's TLS settings are the form's CA Cert, Clt Cert,
+Clt Key and Verify fields, saved as the `[tls]` table of its file (`ca_cert`,
+`client_cert`, `client_key`, `verify_mode`). The TUI and `-e` apply them, also
+to a `--url` that goes to a saved connection's server, user and database (of
+several, the strictest). Changing a connection closes its open one: select it
+again.
+
+- **Full** (`verify_mode = "full"`): the server's certificate must chain to the
+  Mozilla roots built into sqeel or to `ca_cert`, and name the URL's host. The
+  operating system's certificate store is not read.
+- **Skip** (`"skip"`): the connection must be encrypted and the certificate is
+  not checked. A verify mode in the URL still applies.
+- **Default** (no table): the URL's `sslmode` (Postgres, where `PGSSLMODE` also
+  counts) or `ssl-mode` (MySQL) applies. Without one, sqeel encrypts if the
+  server offers TLS and checks nothing. Certificate paths given with Default are
+  saved with Full.
+
+The `sqls` language server opens its own connection and is given the same mode,
+with two differences. Without a CA file it checks against the operating system's
+roots, not sqeel's. For MySQL it cannot use certificate files: a connection to
+be verified against a CA file is not given to it; sqeel stops `sqls` and says
+so. A client certificate is not passed to it either.
 
 ## Keybindings
 
@@ -398,11 +417,12 @@ instantly, and queries still running on other connections finish normally.
 
 ### Add / Edit Connection
 
-| Key     | Action                                                             |
-| ------- | ------------------------------------------------------------------ |
-| `Tab`   | Next field: Name, URL, Password, then TLS fields (MySQL, Postgres) |
-| `Enter` | Save                                                               |
-| `Esc`   | Cancel                                                             |
+| Key              | Action                                                             |
+| ---------------- | ------------------------------------------------------------------ |
+| `Tab`            | Next field: Name, URL, Password, then TLS fields (MySQL, Postgres) |
+| `Space`, `Right` | On Verify: step through Default, Full and Skip (`Left`: back)      |
+| `Enter`          | Save (on Verify: step, as `Space`)                                 |
+| `Esc`            | Cancel                                                             |
 
 ## Data
 

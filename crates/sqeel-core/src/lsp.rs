@@ -11,6 +11,9 @@ use anyhow::Context;
 use hjkl_lsp::{BufferId, LspConfig, LspEvent as HjklLspEvent, LspManager, ServerConfig};
 use lsp_types::*;
 use serde_json::Value;
+use sqeel_config::{TlsConfig, split_url_password};
+use sqlx::mysql::MySqlSslMode;
+use sqlx::postgres::PgSslMode;
 use tokio::sync::mpsc;
 
 static ID: AtomicI64 = AtomicI64::new(1);
@@ -20,7 +23,7 @@ fn next_id() -> i64 {
 
 // ── sqeel-specific config writer ─────────────────────────────────────────────
 
-/// Write a `sqls` config file for the given connection URL.
+/// Write a `sqls` config file for a connection: its URL and `[tls]` table.
 ///
 /// The file is created with `O_CREAT|O_EXCL` and 0600 permissions applied
 /// atomically at creation (Unix), under a per-process-unique name. A local
@@ -31,10 +34,18 @@ fn next_id() -> i64 {
 /// next one instead of being followed. The caller must keep the file until
 /// the sqls child has read it (startup) and should remove it once that
 /// server is gone.
-pub fn write_sqls_config(url: &str) -> anyhow::Result<PathBuf> {
-    let (driver, dsn) = sqls_driver_and_dsn(url)?;
+///
+/// # Errors
+///
+/// For an unsupported URL, a failed write, or a connection whose check of the
+/// server `sqls` cannot make. No file is written then, so the password does not
+/// reach `sqls`.
+pub fn write_sqls_config(url: &str, tls: Option<&TlsConfig>) -> anyhow::Result<PathBuf> {
+    let (driver, dsn) = sqls_driver_and_dsn(url, tls)?;
+    // A JSON string is a YAML double-quoted scalar, whatever a password holds.
+    let dsn = serde_json::to_string(&dsn)?;
     let yaml = format!(
-        "lowercaseKeywords: false\nconnections:\n  - alias: sqeel\n    driver: {driver}\n    dataSourceName: \"{dsn}\"\n"
+        "lowercaseKeywords: false\nconnections:\n  - alias: sqeel\n    driver: {driver}\n    dataSourceName: {dsn}\n"
     );
     let dir = std::env::temp_dir();
     let mut attempt = 0u32;
@@ -65,20 +76,14 @@ pub fn write_sqls_config(url: &str) -> anyhow::Result<PathBuf> {
     }
 }
 
-fn sqls_driver_and_dsn(url: &str) -> anyhow::Result<(&'static str, String)> {
-    use anyhow::Context as _;
-    if let Some(rest) = url
-        .strip_prefix("mysql://")
-        .or_else(|| url.strip_prefix("mariadb://"))
-    {
-        let (userpass, after) = rest
-            .split_once('@')
-            .context("mysql url missing `user@host`")?;
-        let (hostport, db_and_rest) = after.split_once('/').unwrap_or((after, ""));
-        let db = db_and_rest.split('?').next().unwrap_or("");
-        Ok(("mysql", format!("{userpass}@tcp({hostport})/{db}")))
+fn sqls_driver_and_dsn(
+    url: &str,
+    tls: Option<&TlsConfig>,
+) -> anyhow::Result<(&'static str, String)> {
+    if url.starts_with("mysql://") || url.starts_with("mariadb://") {
+        Ok(("mysql", mysql_dsn(url, tls)?))
     } else if url.starts_with("postgres://") || url.starts_with("postgresql://") {
-        Ok(("postgresql", url.to_string()))
+        Ok(("postgresql", postgres_dsn(url, tls)?))
     } else if url.starts_with("sqlite:") {
         let path = url
             .strip_prefix("sqlite://")
@@ -88,6 +93,118 @@ fn sqls_driver_and_dsn(url: &str) -> anyhow::Result<(&'static str, String)> {
     } else {
         anyhow::bail!("unsupported URL scheme for sqls config: {url}")
     }
+}
+
+/// The DSN of the Go MySQL driver `sqls` uses. It splits at the last `/`, at
+/// the last `@` before that and at the first `:` of what comes before the `@`,
+/// and takes the user and password as written; versions differ on whether the
+/// database name is percent-decoded. So all go in decoded, and a user, database
+/// or socket path that would move a split or read differently is refused: no
+/// part of the password can end up in the host.
+fn mysql_dsn(url: &str, tls: Option<&TlsConfig>) -> anyhow::Result<String> {
+    let options = crate::tls::mysql_options(url, tls)?;
+    let (user, host) = (options.get_username(), options.get_host());
+    let database = options.get_database().unwrap_or("");
+    // sqlx dials a socket in place of the host, so `sqls` does too.
+    let address = match options.get_socket() {
+        Some(path) => format!("unix({})", path.display()),
+        None => format!("tcp({host}:{})", options.get_port()),
+    };
+    anyhow::ensure!(
+        !user.contains(':') && !database.contains(['/', '?', '%']) && !address.contains('@'),
+        "this MySQL URL has no form the Go driver reads"
+    );
+    let userinfo = match split_url_password(url).1 {
+        Some(password) => format!("{user}:{password}@"),
+        None => format!("{user}@"),
+    };
+    let tls = mysql_dsn_tls(options.get_ssl_mode(), url, tls)?;
+    Ok(format!("{userinfo}{address}/{database}?tls={tls}"))
+}
+
+/// `sqls` cannot be given a connection to be checked against a CA file.
+#[derive(Debug)]
+pub(crate) struct CaFileRefused;
+
+impl std::fmt::Display for CaFileRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(
+            "not given this MySQL connection, as it cannot check the server against a CA file",
+        )
+    }
+}
+
+impl std::error::Error for CaFileRefused {}
+
+/// The `tls` option of the Go MySQL driver for `mode`. A DSN cannot name a CA
+/// file, so a check against one cannot be passed on.
+fn mysql_dsn_tls(
+    mode: MySqlSslMode,
+    url: &str,
+    tls: Option<&TlsConfig>,
+) -> anyhow::Result<&'static str> {
+    Ok(match mode {
+        MySqlSslMode::Disabled => "false",
+        MySqlSslMode::Preferred => "preferred",
+        MySqlSslMode::Required => "skip-verify",
+        // `true` checks the chain and the host name, so it is at least what
+        // `VerifyCa` asks.
+        MySqlSslMode::VerifyCa | MySqlSslMode::VerifyIdentity => {
+            let ca = crate::tls::certificate_file(
+                tls.and_then(|t| t.ca_cert.as_deref()),
+                &url::Url::parse(url)?,
+                crate::tls::MYSQL_CA_PARAMS,
+            );
+            if ca.is_some() {
+                return Err(CaFileRefused.into());
+            }
+            "true"
+        }
+    })
+}
+
+/// `url` with its TLS parameters rewritten into the ones the Go PostgreSQL
+/// driver of `sqls` reads, the `[tls]` table included. That driver would send
+/// sqlx's other spellings to the server as settings, and not act on them.
+fn postgres_dsn(url: &str, tls: Option<&TlsConfig>) -> anyhow::Result<String> {
+    use crate::tls::{CERT_PARAMS as CERT, KEY_PARAMS as KEY, PG_CA_PARAMS as CA};
+
+    let (mode, verifies) = match crate::tls::pg_options(url, tls)?.get_ssl_mode() {
+        PgSslMode::Disable => ("disable", false),
+        PgSslMode::Allow => ("allow", false),
+        PgSslMode::Prefer => ("prefer", false),
+        PgSslMode::Require => ("require", false),
+        PgSslMode::VerifyCa => ("verify-ca", true),
+        PgSslMode::VerifyFull => ("verify-full", true),
+    };
+    let mut dsn = url::Url::parse(url)?;
+    // In `require` mode a CA file would have the Go driver add a check.
+    let ca = verifies
+        .then(|| crate::tls::certificate_file(tls.and_then(|t| t.ca_cert.as_deref()), &dsn, CA))
+        .flatten();
+    let cert = crate::tls::certificate_file(tls.and_then(|t| t.client_cert.as_deref()), &dsn, CERT);
+    let key = crate::tls::certificate_file(tls.and_then(|t| t.client_key.as_deref()), &dsn, KEY);
+    let kept: Vec<(String, String)> = dsn
+        .query_pairs()
+        .into_owned()
+        .filter(|(name, _)| {
+            let name = name.as_str();
+            !["sslmode", "ssl-mode"].contains(&name)
+                && ![CA, CERT, KEY].iter().any(|keys| keys.contains(&name))
+        })
+        .collect();
+    let mut query = dsn.query_pairs_mut();
+    query
+        .clear()
+        .extend_pairs(kept)
+        .append_pair("sslmode", mode);
+    for (name, file) in [("sslrootcert", ca), ("sslcert", cert), ("sslkey", key)] {
+        if let Some(file) = file {
+            query.append_pair(name, &file);
+        }
+    }
+    drop(query);
+    Ok(dsn.into())
 }
 
 // ── Domain types ─────────────────────────────────────────────────────────────
@@ -292,8 +409,10 @@ impl LspWriter {
 
 // ── Bridge ────────────────────────────────────────────────────────────────────
 
+/// Forward the server's events until the [`LspClient`] is dropped. The caller
+/// holds the manager for this loop, so only its end lets the server go.
 fn bridge_loop(manager: &LspManager, tx: mpsc::Sender<LspEvent>) {
-    loop {
+    while !tx.is_closed() {
         match manager.try_recv_event() {
             Some(evt) => {
                 if let Some(e) = translate_event(evt)
@@ -503,35 +622,173 @@ mod tests {
     #[test]
     fn sqls_driver_and_dsn_mysql() {
         let (driver, dsn) =
-            super::sqls_driver_and_dsn("mysql://root:secret@localhost:3306/mydb").unwrap();
+            super::sqls_driver_and_dsn("mysql://root:secret@localhost:3306/mydb", None).unwrap();
         assert_eq!(driver, "mysql");
-        assert_eq!(dsn, "root:secret@tcp(localhost:3306)/mydb");
+        assert_eq!(dsn, "root:secret@tcp(localhost:3306)/mydb?tls=preferred");
     }
 
     #[test]
     fn sqls_driver_and_dsn_mariadb_aliased_to_mysql() {
-        let (driver, dsn) = super::sqls_driver_and_dsn("mariadb://u:p@db.host:3307/shop").unwrap();
+        let (driver, dsn) =
+            super::sqls_driver_and_dsn("mariadb://u:p@db.host:3307/shop", None).unwrap();
         assert_eq!(driver, "mysql");
-        assert_eq!(dsn, "u:p@tcp(db.host:3307)/shop");
+        assert_eq!(dsn, "u:p@tcp(db.host:3307)/shop?tls=preferred");
     }
 
     #[test]
-    fn sqls_driver_and_dsn_postgres_passthrough() {
-        let (driver, dsn) = super::sqls_driver_and_dsn("postgres://u:p@h:5432/db").unwrap();
+    fn sqls_driver_and_dsn_postgres_names_the_ssl_mode() {
+        let (driver, dsn) = super::sqls_driver_and_dsn("postgres://u:p@h:5432/db", None).unwrap();
         assert_eq!(driver, "postgresql");
-        assert_eq!(dsn, "postgres://u:p@h:5432/db");
+        assert_eq!(dsn, "postgres://u:p@h:5432/db?sslmode=prefer");
     }
 
     #[test]
     fn sqls_driver_and_dsn_sqlite_strips_scheme() {
-        let (driver, dsn) = super::sqls_driver_and_dsn("sqlite:///tmp/foo.db").unwrap();
+        let (driver, dsn) = super::sqls_driver_and_dsn("sqlite:///tmp/foo.db", None).unwrap();
         assert_eq!(driver, "sqlite3");
         assert_eq!(dsn, "/tmp/foo.db");
     }
 
     #[test]
     fn sqls_driver_and_dsn_rejects_unknown_scheme() {
-        assert!(super::sqls_driver_and_dsn("other://x").is_err());
+        assert!(super::sqls_driver_and_dsn("other://x", None).is_err());
+    }
+
+    fn tls_table(verify_mode: sqeel_config::TlsVerifyMode, ca: Option<&str>) -> TlsConfig {
+        TlsConfig {
+            ca_cert: ca.map(PathBuf::from),
+            verify_mode: Some(verify_mode),
+            ..TlsConfig::default()
+        }
+    }
+
+    #[test]
+    fn a_mysql_dsn_asks_the_go_driver_for_the_tls_of_the_connection() {
+        use sqeel_config::TlsVerifyMode::{Full, Skip};
+        let option = |url: &str, tls: Option<&TlsConfig>| {
+            let (_, dsn) = super::sqls_driver_and_dsn(url, tls).unwrap();
+            dsn.split_once("?tls=").unwrap().1.to_string()
+        };
+        let url = "mysql://u:p@h/db";
+        assert_eq!(option(url, Some(&tls_table(Full, None))), "true");
+        assert_eq!(option(url, Some(&tls_table(Skip, None))), "skip-verify");
+        assert_eq!(option("mysql://u:p@h?ssl-mode=disabled", None), "false");
+        assert_eq!(
+            option("mysql://u:p@h/db?ssl-mode=verify_identity", None),
+            "true"
+        );
+        // A CA file that nothing is checked against is no reason to refuse.
+        assert_eq!(
+            option(url, Some(&tls_table(Skip, Some("ca.pem")))),
+            "skip-verify"
+        );
+    }
+
+    #[test]
+    fn sqls_is_not_given_a_mysql_connection_that_needs_a_ca_file() {
+        let full = tls_table(sqeel_config::TlsVerifyMode::Full, Some("ca.pem"));
+        for (url, tls) in [
+            ("mysql://u:s3cret@h/db", Some(&full)),
+            (
+                "mysql://u:s3cret@h/db?ssl-mode=verify_ca&ssl-ca=ca.pem",
+                None,
+            ),
+        ] {
+            let err = super::sqls_driver_and_dsn(url, tls)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("CA file"), "{err}");
+            assert!(!err.contains("s3cret"), "{err}");
+        }
+    }
+
+    /// The DSN is split at the last `@`: everything before it is the user and
+    /// password, whatever they hold.
+    #[test]
+    fn a_mysql_password_reaches_the_go_driver_decoded_and_out_of_the_host() {
+        let dsn = |url: &str| super::sqls_driver_and_dsn(url, None).unwrap().1;
+        assert_eq!(
+            dsn("mysql://us%40r:p%40ss%2F%3Aword@h/db"),
+            "us@r:p@ss/:word@tcp(h:3306)/db?tls=preferred"
+        );
+        assert_eq!(
+            dsn("mysql://u:pa@ss@h/db"),
+            "u:pa@ss@tcp(h:3306)/db?tls=preferred"
+        );
+        assert_eq!(
+            dsn("mysql://localhost/db"),
+            "root@tcp(localhost:3306)/db?tls=preferred"
+        );
+        assert!(super::sqls_driver_and_dsn("mysql://a%3Ab:p@h/db", None).is_err());
+        assert!(super::sqls_driver_and_dsn("mysql://u:p@h/a%2541", None).is_err());
+    }
+
+    #[test]
+    fn a_mysql_socket_is_what_sqls_dials() {
+        let dsn = |url: &str| super::sqls_driver_and_dsn(url, None);
+        assert_eq!(
+            dsn("mysql://u:p@h/db?socket=/run/mysqld.sock").unwrap().1,
+            "u:p@unix(/run/mysqld.sock)/db?tls=preferred"
+        );
+        assert!(dsn("mysql://u:p@h/db?socket=/run/a@b.sock").is_err());
+    }
+
+    /// What holds the client's insides holds the server process, with the
+    /// connection and password it was given.
+    #[tokio::test]
+    async fn a_dropped_client_lets_go_of_its_server() {
+        // Any program that starts will do: this one lists its tests and exits.
+        let program = std::env::current_exe().unwrap();
+        let program = program.to_str().unwrap();
+        let client = super::LspClient::start(program, None, &["--list".into()])
+            .await
+            .unwrap();
+        let held = std::sync::Arc::downgrade(&client.inner);
+
+        drop(client);
+
+        let gone = async {
+            while held.strong_count() > 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(10), gone)
+            .await
+            .expect("the bridge thread ends with its client");
+    }
+
+    #[test]
+    fn a_password_is_quoted_for_the_sqls_config() {
+        let _guard = SQLS_CONFIG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let path = write_sqls_config("mysql://u:a%22b%5Cc%0Ad@h/db", None).unwrap();
+        let body = std::fs::read_to_string(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let value = body
+            .lines()
+            .find_map(|line| line.strip_prefix("    dataSourceName: "))
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<String>(value).unwrap(),
+            "u:a\"b\\c\nd@tcp(h:3306)/db?tls=preferred"
+        );
+    }
+
+    #[test]
+    fn a_postgres_dsn_carries_the_tls_table() {
+        let full = tls_table(sqeel_config::TlsVerifyMode::Full, Some("/pki/ca.pem"));
+        let (_, dsn) = super::sqls_driver_and_dsn(
+            "postgres://u:p@h/db?ssl-mode=disable&application_name=x&ssl-ca=old.pem",
+            Some(&full),
+        )
+        .unwrap();
+        assert_eq!(
+            dsn,
+            "postgres://u:p@h/db?application_name=x&sslmode=verify-full&sslrootcert=%2Fpki%2Fca.pem"
+        );
+
+        let skip = tls_table(sqeel_config::TlsVerifyMode::Skip, Some("/pki/ca.pem"));
+        let (_, dsn) = super::sqls_driver_and_dsn("postgres://u:p@h/db", Some(&skip)).unwrap();
+        assert_eq!(dsn, "postgres://u:p@h/db?sslmode=require");
     }
 
     /// `write_sqls_config` names its file after the process id, and
@@ -544,10 +801,10 @@ mod tests {
     #[test]
     fn write_sqls_config_writes_file() {
         let _guard = SQLS_CONFIG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let path = write_sqls_config("mysql://u:p@host/db").unwrap();
+        let path = write_sqls_config("mysql://u:p@host/db", None).unwrap();
         let body = std::fs::read_to_string(&path).unwrap();
         assert!(body.contains("driver: mysql"));
-        assert!(body.contains("u:p@tcp(host)/db"));
+        assert!(body.contains("u:p@tcp(host:3306)/db"));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
@@ -566,7 +823,7 @@ mod tests {
         let first =
             std::env::temp_dir().join(format!("sqeel-sqls-config-{}-0.yml", std::process::id()));
         std::fs::write(&first, "planted").unwrap();
-        let path = write_sqls_config("mysql://u:p@host/db").unwrap();
+        let path = write_sqls_config("mysql://u:p@host/db", None).unwrap();
         assert_ne!(path, first, "must not reuse the pre-planted name");
         let body = std::fs::read_to_string(&path).unwrap();
         assert!(body.contains("driver: mysql"));

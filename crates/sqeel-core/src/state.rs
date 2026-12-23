@@ -15,6 +15,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime};
 
 mod connection_store;
+mod sqls;
+mod target;
+
+pub use sqls::SqlsStop;
+pub use target::{ConnectTarget, Dial, saved_for};
 
 impl AppState {
     /// True iff a single query or batch is currently running against
@@ -126,6 +131,12 @@ impl PendingSave {
 pub struct ConnHandles {
     pub query_tx: tokio::sync::mpsc::Sender<QueryRequest>,
     pub schema_load_tx: tokio::sync::mpsc::Sender<SchemaLoadRequest>,
+    /// The pool both tasks use, closed when the connection is edited or
+    /// deleted. `None` where there is none to close.
+    pub conn: Option<Arc<crate::db::DbConnection>>,
+    /// The saved connection whose settings the pool was dialled with, which
+    /// for a `--url` is not the name it is registered under.
+    pub tls_of: Option<String>,
 }
 
 /// In-memory sidebar snapshot for a connection the user switched away
@@ -648,6 +659,9 @@ pub struct AppState {
     /// the LSP with `--config=<path>`, so sqls can emit schema-aware
     /// diagnostics instead of running blind.
     pub pending_sqls_config: Option<std::path::PathBuf>,
+    /// Set where the running `sqls` is to be stopped, as it may not stay on
+    /// its connection. The TUI main loop takes it.
+    pub pending_sqls_stop: Option<SqlsStop>,
     pub status_message: Option<String>,
     /// A message the user must not miss, such as where a password was saved.
     /// Shown in place of `status_message`, which background work overwrites,
@@ -672,10 +686,10 @@ pub struct AppState {
     /// found" etc); `None` falls back to a generic "Connection
     /// failed". Cleared in lockstep with `schema_connect_error`.
     pub schema_connect_error_kind: Option<crate::db::ConnectErrorKind>,
-    /// URL of the last failed connection. Stashed alongside
+    /// What the last failed handshake dialled. Stashed alongside
     /// `schema_connect_error` so `retry_connection` can re-issue
     /// the handshake without round-tripping through the switcher.
-    pub schema_connect_url: Option<String>,
+    pub schema_connect_target: Option<ConnectTarget>,
     /// Toggled on when the user presses Enter (or clicks) the
     /// "Connection failed" placeholder. The render layer paints a
     /// modal with the full `schema_connect_error` text; Esc closes.
@@ -725,7 +739,8 @@ pub struct AppState {
     pub available_connections: Vec<ConnectionConfig>,
     pub show_connection_switcher: bool,
     pub connection_switcher_cursor: usize,
-    pub pending_reconnect: Option<String>,
+    /// The handshake queued for the watcher loop to make.
+    pub pending_reconnect: Option<ConnectTarget>,
     /// Two-step delete arm: when `Some(name)`, the next `d`/Enter on
     /// the same selection commits the delete. Movement, Esc, or
     /// switching modals clears it. Drives the "Delete `{name}`? …"
@@ -755,8 +770,10 @@ pub struct AppState {
     pub add_connection_client_key: String,
     pub add_connection_client_key_cursor: usize,
     /// TLS certificate verification mode toggle (no cursor — it's a toggle).
-    /// Defaults to `Full`. Only relevant when the URL scheme supports TLS.
-    pub add_connection_verify_mode: sqeel_config::TlsVerifyMode,
+    /// `None`, the start of a new connection, saves no `verify_mode`: the URL's
+    /// own parameters then apply, or `Full` once a certificate path is given.
+    /// Only relevant when the URL scheme supports TLS.
+    pub add_connection_verify_mode: Option<sqeel_config::TlsVerifyMode>,
     /// Validation / save error to render inside the add/edit
     /// connection popup. Cleared when the popup is opened, when the
     /// user edits any field (so the message doesn't outlive the
@@ -2213,6 +2230,14 @@ impl AppState {
             .any(|d| d.severity == DiagnosticSeverity::ERROR)
     }
 
+    /// Add `message` to the notice, after what it already says.
+    pub fn add_notice(&mut self, message: String) {
+        self.notice = Some(match self.notice.take() {
+            Some(notice) => format!("{notice}. {message}"),
+            None => message,
+        });
+    }
+
     pub fn set_status(&mut self, msg: impl Into<String>) {
         self.status_message = Some(msg.into());
     }
@@ -3097,24 +3122,17 @@ impl AppState {
     /// Called from the schema pane's `r` binding when the placeholder
     /// is showing a "Connection failed: …" error. Returns `true` when
     /// a retry was queued; `false` if there's nothing to retry (no
-    /// stored URL — e.g. the failure predates this field or the user
-    /// has since switched connections).
+    /// stored target — e.g. the user has since switched connections).
     pub fn retry_connection(&mut self) -> bool {
-        let Some(url) = self.schema_connect_url.clone() else {
+        let Some(target) = self.schema_connect_target.clone() else {
             return false;
         };
-        let name = self
-            .available_connections
-            .iter()
-            .find(|c| c.url == url)
-            .map(|c| c.name.clone())
-            .or_else(|| self.active_connection.clone())
-            .unwrap_or_else(|| mask_db_url_password(&url));
+        let name = target.label();
         self.schema_connect_error = None;
         self.schema_connect_error_kind = None;
         self.show_connect_error_popup = false;
         self.schema_connecting = true;
-        self.pending_reconnect = Some(url);
+        self.pending_reconnect = Some(target);
         self.set_status(format!("Reconnecting to {name}…"));
         true
     }
@@ -3163,11 +3181,9 @@ impl AppState {
     /// executor / schema-loader channels in from the registry with no
     /// reconnect; cold ones queue a handshake via `pending_reconnect`.
     pub fn activate_connection_by_name(&mut self, name: &str) {
-        let url = self
-            .available_connections
-            .iter()
-            .find(|c| c.name == name)
-            .map(|c| c.url.clone());
+        let conn = self.available_connections.iter().find(|c| c.name == name);
+        let url = conn.map(|c| c.url.clone());
+        let tls = conn.and_then(|c| c.tls.clone());
         if let Some(handles) = self.connection_registry.get(name).cloned() {
             self.stash_schema_snapshot();
             self.query_tx = Some(handles.query_tx);
@@ -3175,9 +3191,7 @@ impl AppState {
             self.active_connection = Some(name.to_string());
             if let Some(ref u) = url {
                 self.active_dialect = crate::highlight::Dialect::from_url(u);
-                if let Ok(cfg) = crate::lsp::write_sqls_config(u) {
-                    self.pending_sqls_config = Some(cfg);
-                }
+                self.hand_to_sqls(u, tls.as_ref());
             }
             // The sidebar shows the previous connection's schema. Restore
             // this connection's stashed tree when we have one (instant,
@@ -3196,7 +3210,7 @@ impl AppState {
                 self.request_schema_load(SchemaLoadRequest::Databases);
             }
             self.set_status(format!("Connection: {name}"));
-        } else if let Some(u) = url {
+        } else if url.is_some() {
             // Never connected this session — full handshake via the
             // watcher loop, same as the switcher's cold path.
             self.stash_schema_snapshot();
@@ -3206,7 +3220,7 @@ impl AppState {
             self.show_connect_error_popup = false;
             self.schema_nodes.clear();
             self.mark_schema_cache_dirty();
-            self.pending_reconnect = Some(u);
+            self.pending_reconnect = Some(ConnectTarget::Saved(name.to_string()));
         } else {
             self.set_status(format!("Unknown connection: {name}"));
         }
@@ -3296,7 +3310,7 @@ impl AppState {
         self.add_connection_client_cert_cursor = 0;
         self.add_connection_client_key.clear();
         self.add_connection_client_key_cursor = 0;
-        self.add_connection_verify_mode = sqeel_config::TlsVerifyMode::Full;
+        self.add_connection_verify_mode = None;
         self.add_connection_field = AddConnectionField::Name;
         self.add_connection_error = None;
         self.edit_connection_original_name = None;
@@ -3388,7 +3402,12 @@ impl AppState {
         self.add_connection_name_cursor = self.add_connection_name.chars().count();
         self.add_connection_url_cursor = self.add_connection_url.chars().count();
         self.add_connection_password_cursor = self.add_connection_password.chars().count();
-        // Populate TLS fields from the existing connection config.
+        // Populate TLS fields from the existing connection config. A table that
+        // names no mode verifies in full.
+        self.add_connection_verify_mode = conn
+            .tls
+            .as_ref()
+            .map(|tls| tls.verify_mode.unwrap_or_default());
         if let Some(tls) = &conn.tls {
             self.add_connection_ca_cert = tls
                 .ca_cert
@@ -3409,8 +3428,6 @@ impl AppState {
                 .map(|p| p.display().to_string())
                 .unwrap_or_default();
             self.add_connection_client_key_cursor = self.add_connection_client_key.chars().count();
-            self.add_connection_verify_mode =
-                tls.verify_mode.unwrap_or(sqeel_config::TlsVerifyMode::Full);
         } else {
             self.add_connection_ca_cert.clear();
             self.add_connection_ca_cert_cursor = 0;
@@ -3418,7 +3435,6 @@ impl AppState {
             self.add_connection_client_cert_cursor = 0;
             self.add_connection_client_key.clear();
             self.add_connection_client_key_cursor = 0;
-            self.add_connection_verify_mode = sqeel_config::TlsVerifyMode::Full;
         }
         self.add_connection_field = AddConnectionField::Name;
         self.add_connection_error = None;
@@ -3470,12 +3486,21 @@ impl AppState {
         };
     }
 
-    /// Toggle the `VerifyMode` field between `Full` and `Skip`.
+    /// [`Self::add_connection_toggle_verify_mode`], the other way round.
+    pub fn add_connection_toggle_verify_mode_back(&mut self) {
+        // Two steps of three forward are one back.
+        self.add_connection_toggle_verify_mode();
+        self.add_connection_toggle_verify_mode();
+    }
+
+    /// Step the `VerifyMode` field through unset, `Full` and `Skip`.
     /// Only meaningful when `add_connection_field == VerifyMode`.
     pub fn add_connection_toggle_verify_mode(&mut self) {
+        use sqeel_config::TlsVerifyMode;
         self.add_connection_verify_mode = match self.add_connection_verify_mode {
-            sqeel_config::TlsVerifyMode::Full => sqeel_config::TlsVerifyMode::Skip,
-            sqeel_config::TlsVerifyMode::Skip => sqeel_config::TlsVerifyMode::Full,
+            None => Some(TlsVerifyMode::Full),
+            Some(TlsVerifyMode::Full) => Some(TlsVerifyMode::Skip),
+            Some(TlsVerifyMode::Skip) => None,
         };
     }
 
@@ -3592,7 +3617,8 @@ impl AppState {
     }
 
     /// Build the `TlsConfig` from the current form state, or `None` when the
-    /// URL scheme doesn't support TLS or no TLS fields are filled in.
+    /// URL scheme doesn't support TLS, or no path is filled in and no verify
+    /// mode is chosen.
     fn build_tls_config(&self, url: &str) -> Option<sqeel_config::TlsConfig> {
         if !url_supports_tls(url) {
             return None;
@@ -3601,12 +3627,11 @@ impl AppState {
         let client_cert = self.add_connection_client_cert.trim();
         let client_key = self.add_connection_client_key.trim();
         let verify_mode = self.add_connection_verify_mode;
-        // If everything is empty and verify_mode is Full (the default), no TLS
-        // override is needed — let the driver choose.
+        // Nothing asked for: the URL's parameters and the driver's defaults apply.
         if ca_cert.is_empty()
             && client_cert.is_empty()
             && client_key.is_empty()
-            && verify_mode == sqeel_config::TlsVerifyMode::Full
+            && verify_mode.is_none()
         {
             return None;
         }
@@ -3626,7 +3651,7 @@ impl AppState {
             } else {
                 Some(std::path::PathBuf::from(client_key))
             },
-            verify_mode: Some(verify_mode),
+            verify_mode: Some(verify_mode.unwrap_or_default()),
         })
     }
 
@@ -4242,6 +4267,8 @@ mod tests {
             ConnHandles {
                 query_tx: qtx,
                 schema_load_tx: ltx,
+                conn: None,
+                tls_of: None,
             },
             qrx,
             lrx,
@@ -4270,6 +4297,75 @@ mod tests {
             "dirty tab must keep its in-memory content"
         );
         assert_eq!(s.tabs[1].content, None, "clean cold tab is evicted");
+    }
+
+    #[test]
+    fn sqls_is_not_given_a_warm_connection_it_cannot_verify() {
+        let state = AppState::new();
+        let mut s = state.lock().unwrap();
+        let mut verified = conn_cfg("verified", "mysql://u@h/db");
+        verified.tls = Some(sqeel_config::TlsConfig {
+            ca_cert: Some("ca.pem".into()),
+            ..Default::default()
+        });
+        s.available_connections = vec![verified];
+        let (handles, _queries, _loads) = registry_handles();
+        s.connection_registry.insert("verified".into(), handles);
+
+        s.activate_connection_by_name("verified");
+
+        assert_eq!(s.pending_sqls_config, None);
+        assert!(
+            matches!(&s.pending_sqls_stop, Some(SqlsStop::Refused(why)) if why.contains("CA file")),
+            "{:?}",
+            s.pending_sqls_stop
+        );
+    }
+
+    #[test]
+    fn a_refusal_drops_the_sqls_restart_still_queued() {
+        let state = AppState::new();
+        let mut s = state.lock().unwrap();
+        let ca = sqeel_config::TlsConfig {
+            ca_cert: Some("ca.pem".into()),
+            ..Default::default()
+        };
+
+        s.hand_to_sqls("mysql://localhost/db", None);
+        let queued = s.pending_sqls_config.clone().expect("a config");
+        assert_eq!(s.pending_sqls_stop, None);
+
+        s.hand_to_sqls("mysql://u@h/db", Some(&ca));
+        assert_eq!(s.pending_sqls_config, None);
+        assert!(!queued.exists());
+    }
+
+    /// The file a later one replaces in the queue can hold a password.
+    #[test]
+    fn a_queued_sqls_config_is_deleted_when_it_is_replaced() {
+        let state = AppState::new();
+        let mut s = state.lock().unwrap();
+
+        s.hand_to_sqls("mysql://localhost/db", None);
+        let first = s.pending_sqls_config.clone().expect("a config");
+        s.hand_to_sqls("mysql://localhost/other", None);
+        let second = s.pending_sqls_config.clone().expect("a config");
+
+        assert_ne!(first, second);
+        assert!(!first.exists());
+        let _ = std::fs::remove_file(second);
+    }
+
+    #[test]
+    fn the_verify_mode_steps_both_ways() {
+        use sqeel_config::TlsVerifyMode;
+        let state = AppState::new();
+        let mut s = state.lock().unwrap();
+
+        s.add_connection_toggle_verify_mode_back();
+        assert_eq!(s.add_connection_verify_mode, Some(TlsVerifyMode::Skip));
+        s.add_connection_toggle_verify_mode_back();
+        assert_eq!(s.add_connection_verify_mode, Some(TlsVerifyMode::Full));
     }
 
     #[test]
@@ -4314,8 +4410,8 @@ mod tests {
         s.activate_tab_connection();
 
         assert_eq!(
-            s.pending_reconnect.as_deref(),
-            Some("sqlite:///tmp/cold.db")
+            s.pending_reconnect,
+            Some(ConnectTarget::Saved("cold".into()))
         );
         assert!(s.schema_connecting);
     }
@@ -4388,7 +4484,10 @@ mod tests {
         assert_eq!(url.as_deref(), Some("sqlite:///tmp/p.db"));
         assert_eq!(s.tabs[0].connection.as_deref(), Some("prod"));
         // Cold connection → reconnect queued.
-        assert_eq!(s.pending_reconnect.as_deref(), Some("sqlite:///tmp/p.db"));
+        assert_eq!(
+            s.pending_reconnect,
+            Some(ConnectTarget::Saved("prod".into()))
+        );
     }
 
     #[test]
@@ -6047,8 +6146,8 @@ trailing prose ignored";
             "postgres://user:s3cret@localhost/db"
         );
         assert_eq!(
-            s.pending_reconnect.as_deref(),
-            Some("postgres://user:s3cret@localhost/db")
+            s.pending_reconnect,
+            Some(ConnectTarget::Saved("form_pw".into()))
         );
         let notice = s.notice.clone().expect("the user must be told");
         assert!(notice.contains("OS keyring"), "{notice}");
@@ -6264,7 +6363,11 @@ trailing prose ignored";
     fn a_retry_names_an_unsaved_url_without_its_password() {
         let state = AppState::new();
         let mut s = state.lock().unwrap();
-        s.schema_connect_url = Some("postgres://u:s3cret@h/db".into());
+        s.schema_connect_target = Some(ConnectTarget::for_url(
+            &[],
+            None,
+            "postgres://u:s3cret@h/db",
+        ));
 
         assert!(s.retry_connection());
 
@@ -6412,7 +6515,7 @@ trailing prose ignored";
         s.add_connection_client_cert_cursor = 19;
         s.add_connection_client_key = "/etc/ssl/client.key".into();
         s.add_connection_client_key_cursor = 19;
-        s.add_connection_verify_mode = sqeel_config::TlsVerifyMode::Skip;
+        s.add_connection_verify_mode = Some(sqeel_config::TlsVerifyMode::Skip);
 
         s.save_new_connection().unwrap();
 
@@ -6453,7 +6556,7 @@ trailing prose ignored";
         s.add_connection_password = String::new();
         // Even if TLS fields are populated, sqlite ignores them.
         s.add_connection_ca_cert = "/etc/ssl/ca.pem".into();
-        s.add_connection_verify_mode = sqeel_config::TlsVerifyMode::Skip;
+        s.add_connection_verify_mode = Some(sqeel_config::TlsVerifyMode::Skip);
 
         s.save_new_connection().unwrap();
 
@@ -6468,6 +6571,85 @@ trailing prose ignored";
             conn.tls
         );
         let _ = crate::config::delete_connection("no_tls_sqlite");
+    }
+
+    #[test]
+    fn an_edit_or_delete_lets_go_of_the_live_connection() {
+        install_mock_keyring();
+        let _guard = lock_config_dir();
+        let _ = crate::config::delete_connection("live");
+
+        let state = AppState::new();
+        let mut s = state.lock().unwrap();
+        s.add_connection_name = "live".into();
+        s.add_connection_url = "postgres://user@localhost/db".into();
+        s.save_new_connection().unwrap();
+        let (handles, _queries, _loads) = registry_handles();
+        let warm = |s: &mut AppState| {
+            s.connection_registry.insert("live".into(), handles.clone());
+            s.active_connection = Some("live".into());
+            s.query_tx = Some(handles.query_tx.clone());
+            s.notice = None;
+            s.pending_sqls_stop = None;
+        };
+
+        // Saved as it was: the pool stays.
+        warm(&mut s);
+        s.open_edit_connection();
+        s.save_new_connection().unwrap();
+        assert!(s.connection_registry.contains_key("live"));
+
+        // A changed table.
+        s.open_edit_connection();
+        s.add_connection_toggle_verify_mode();
+        s.save_new_connection().unwrap();
+        assert!(!s.connection_registry.contains_key("live"));
+        assert!(s.query_tx.is_none());
+        assert_eq!(s.pending_sqls_stop, Some(SqlsStop::Closed));
+        let notice = s.notice.clone().expect("the user must be told");
+        assert!(notice.contains("Select `live` again"), "{notice}");
+
+        // A delete.
+        warm(&mut s);
+        s.delete_selected_connection().unwrap();
+        s.delete_selected_connection().unwrap();
+        assert!(!s.connection_registry.contains_key("live"));
+        assert!(s.query_tx.is_none());
+        let notice = s.notice.clone().expect("the user must be told");
+        assert!(notice.contains("Disconnected from `live`"), "{notice}");
+    }
+
+    #[test]
+    fn a_full_verify_mode_without_certificate_paths_is_saved() {
+        install_mock_keyring();
+        let _guard = lock_config_dir();
+        let _ = crate::config::delete_connection("tls_full");
+        let saved_tls = || {
+            let conns = crate::config::load_connections().unwrap().0;
+            let conn = conns.into_iter().find(|c| c.name == "tls_full");
+            conn.expect("tls_full not found").tls
+        };
+
+        let state = AppState::new();
+        let mut s = state.lock().unwrap();
+        s.add_connection_name = "tls_full".into();
+        s.add_connection_url = "postgres://user@localhost/mydb".into();
+
+        // Left alone, the form asks for nothing, and an edit keeps it so.
+        s.save_new_connection().unwrap();
+        assert_eq!(saved_tls(), None);
+        s.open_edit_connection();
+        s.save_new_connection().unwrap();
+        assert_eq!(saved_tls(), None);
+
+        s.open_edit_connection();
+        s.add_connection_toggle_verify_mode();
+        s.save_new_connection().unwrap();
+        assert_eq!(
+            saved_tls().and_then(|tls| tls.verify_mode),
+            Some(sqeel_config::TlsVerifyMode::Full)
+        );
+        let _ = crate::config::delete_connection("tls_full");
     }
 
     #[test]

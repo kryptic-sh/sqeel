@@ -268,7 +268,7 @@ For repositories that have them.
 - Pushes to `main` also run every target's release build and `rehearse-release`.
   A newer push cancels that run: push nothing between a bump commit and its tag.
 - Database tests use SQLite and in-memory DuckDB. CI starts no MySQL or Postgres
-  server (their TLS tests dial a closed port).
+  server: their TLS tests use fake servers on loopback, or dial a closed port.
 - Tests that load the SQL grammar share one cache directory, so
   `.config/nextest.toml` runs `sqeel-core` and `sqeel-tui` tests one at a time.
 - CI alone compiles other OSes' `cfg` arms (`apps/sqeel/tests/e2e.rs` is Unix
@@ -276,8 +276,7 @@ For repositories that have them.
 - Passwords: keep files that can hold one owner-only on Unix (`write_private`,
   or `create_new` 0600 in a temp dir). Only the binary registers a keyring,
   never under `--sandbox`. Call it through `keyring_call`, with no `AppState`
-  lock held; tests use the `keyring_core` mock. TUI TLS is broken: read
-  [the backlog entry](docs/backlog.md#tls-in-the-tui) first.
+  lock held; tests use the `keyring_core` mock.
 - `--sandbox` spares sqeel's config and data, not `:Anvil`'s real tool store.
 - Env prefix `SQEEL_` (`E2E_SETTLE_MS` predates the rule). Config keys are flat
   `snake_case` under a table (`[editor]`); defaults live in

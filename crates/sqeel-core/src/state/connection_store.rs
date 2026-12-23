@@ -6,7 +6,9 @@
 
 use std::sync::Mutex;
 
-use super::{AppState, url_has_plaintext_password, validate_connection_url};
+use super::{
+    AppState, ConnectTarget, SqlsStop, url_has_plaintext_password, validate_connection_url,
+};
 use crate::config::{ConnectionConfig, PasswordStorage, TlsConfig};
 
 /// What the add/edit form asks to have written.
@@ -168,6 +170,12 @@ impl AppState {
         } = saved;
         self.notice = notice;
         let is_edit = original.is_some();
+        // A rename or another URL or table: the live pool is the old one's.
+        let outdated = original.clone().filter(|original| {
+            self.available_connections
+                .iter()
+                .any(|c| c.name == *original && (c.name != name || c.url != url || c.tls != tls))
+        });
         if let Some(original) = original {
             if let Some(entry) = self
                 .available_connections
@@ -175,15 +183,20 @@ impl AppState {
                 .find(|c| c.name == original)
             {
                 entry.name = name.clone();
-                entry.url = url.clone();
+                entry.url = url;
                 entry.tls = tls;
             }
         } else {
             self.available_connections.push(ConnectionConfig {
                 name: name.clone(),
-                url: url.clone(),
+                url,
                 tls,
             });
+        }
+        if outdated.is_some_and(|original| self.close_connection(&original)) {
+            self.add_notice(format!(
+                "Select `{name}` again to connect with its new settings"
+            ));
         }
         self.show_add_connection = false;
         self.edit_connection_original_name = None;
@@ -202,8 +215,8 @@ impl AppState {
             self.schema_connect_error_kind = None;
             self.show_connect_error_popup = false;
             self.schema_connecting = true;
-            self.pending_reconnect = Some(url);
             self.set_status(format!("Connecting to {name}…"));
+            self.pending_reconnect = Some(ConnectTarget::Saved(name));
         }
     }
 
@@ -250,6 +263,43 @@ impl AppState {
         self.connection_delete_armed = None;
         self.clear_status();
         self.notice = warning;
+        if self.close_connection(name) {
+            self.add_notice(format!("Disconnected from `{name}`"));
+        }
+    }
+
+    /// Let go of the live connections dialled with the settings of `name`,
+    /// which is edited or gone: their pools are closed, so that nothing more
+    /// goes over them. Returns whether there was one.
+    fn close_connection(&mut self, name: &str) -> bool {
+        let closed: Vec<String> = self
+            .connection_registry
+            .iter()
+            .filter(|(key, handles)| *key == name || handles.tls_of.as_deref() == Some(name))
+            .map(|(key, _)| key.clone())
+            .collect();
+        self.schema_snapshots.remove(name);
+        for key in &closed {
+            self.schema_snapshots.remove(key);
+            let handles = self.connection_registry.remove(key);
+            if let Some(conn) = handles.and_then(|handles| handles.conn) {
+                conn.close();
+            }
+            if self.active_connection.as_deref() == Some(key.as_str()) {
+                self.query_tx = None;
+                self.schema_load_tx = None;
+                self.schema_loads_inflight.clear();
+                self.schema_nodes.clear();
+                self.databases_loaded_at = None;
+                self.mark_schema_cache_dirty();
+                if let Some(stale) = self.stop_sqls(SqlsStop::Closed) {
+                    // It can hold a password; a file left behind cannot be
+                    // acted on.
+                    let _ = std::fs::remove_file(stale);
+                }
+            }
+        }
+        !closed.is_empty()
     }
 
     /// Two-step delete entry point. First `d` arms the delete on the

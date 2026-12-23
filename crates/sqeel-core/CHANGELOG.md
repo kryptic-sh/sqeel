@@ -11,6 +11,13 @@ project adheres to [Semantic Versioning](https://semver.org/).
 - **Breaking:** the re-exported `save_connection`, `load_connections`,
   `delete_connection` and `delete_keyring_entry` have new return types (see
   `sqeel-config`).
+- **Breaking:** `lsp::write_sqls_config` takes the connection's `[tls]` table,
+  and fails where `sqls` cannot check the server as asked.
+- **Breaking:** `AppState::add_connection_verify_mode` is an
+  `Option<TlsVerifyMode>`, `None` until a mode is chosen.
+- **Breaking:** `AppState::pending_reconnect` is an `Option<ConnectTarget>`, and
+  `schema_connect_url` is replaced by `schema_connect_target`.
+- **Breaking:** `state::ConnHandles` has `conn` and `tls_of` fields.
 
 ### Added
 
@@ -23,6 +30,11 @@ project adheres to [Semantic Versioning](https://semver.org/).
   `keyring_password`, `url_names_user`, `KEYRING_WAITING`,
   `state::mask_connection_name`, `keyring_available` and
   `set_keyring_wait_hook`.
+- `AppState::hand_to_sqls`, and a re-export of `TlsVerifyMode`.
+- `state::ConnectTarget`, `state::Dial`, `state::saved_for`, `state::SqlsStop`,
+  `AppState::pending_sqls_stop`, `AppState::requeue_if_changed`,
+  `AppState::add_notice`, `AppState::add_connection_toggle_verify_mode_back`,
+  `AppState::queue_sqls` and `db::DbConnection::close`.
 
 ### Fixed
 
@@ -35,6 +47,17 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 - `load_session_data`, `AppState::retry_connection` and the "unsupported URL
   scheme" error no longer pass on a password in a URL.
+- The connection form saves `verify_mode = "full"` when Full is chosen without
+  certificate paths, and `skip` in a `[tls]` table no longer weakens a verify
+  mode in the URL.
+- The `sqls` config carries the connection's TLS mode; MySQL connections to it
+  were unencrypted.
+- A refused certificate is a `ConnectErrorKind::Tls`, not `Network`, and says
+  what to do. An unreadable certificate or key file is one too, not `Dns`.
+- Editing or deleting a connection closes the pools dialled with its settings,
+  and a retry never dials a saved connection without its `[tls]` table.
+- A dropped `lsp::LspClient` shuts its server down; before, the process and the
+  connection given to it stayed until the program ended.
 
 ## [0.8.0] - 2026-12-23
 
