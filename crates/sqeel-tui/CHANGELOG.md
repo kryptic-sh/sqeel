@@ -6,6 +6,25 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-23
+
+### Changed
+
+- A message line above the status bar shows `AppState`'s notice or status
+  message.
+- The connection form's Verify field has a third choice, Default.
+- Saving or deleting a connection and `:migrate-secrets` draw a waiting message
+  first, and drop the keys typed meanwhile.
+
+### Fixed
+
+- Key release events, which Windows always reports, no longer run a binding a
+  second time.
+
+See the
+[workspace changelog](https://github.com/kryptic-sh/sqeel/blob/v0.9.0/CHANGELOG.md)
+for what else changed in this release.
+
 ## [0.8.0] - 2026-12-23
 
 ### Changed
@@ -475,7 +494,8 @@ for what else changed in this release.
 - Standalone `LICENSE`, `.gitignore`, `deny.toml`, `rust-toolchain.toml`, and CI
   workflows at the repo root.
 
-[Unreleased]: https://github.com/kryptic-sh/sqeel/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/kryptic-sh/sqeel/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/kryptic-sh/sqeel/releases/tag/v0.9.0
 [0.8.0]: https://github.com/kryptic-sh/sqeel/releases/tag/v0.8.0
 [0.6.0]: https://github.com/kryptic-sh/sqeel/releases/tag/v0.7.0
 [0.4.17]: https://github.com/kryptic-sh/sqeel-tui/releases/tag/v0.4.17

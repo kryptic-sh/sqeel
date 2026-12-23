@@ -8,6 +8,20 @@ patch bumps.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-23
+
+**After upgrading** (details under Fixed, Changed and Security below):
+
+- MySQL/Postgres connections saved without touching Verify or certificates:
+  choose Full.
+- Type again any password you entered in the form's Password field.
+- Run `:migrate-secrets` if a connection's URL holds a password.
+- Check connections and `-e` scripts that may now be refused.
+- Used `sqls` with MySQL on an untrusted network? Change that password.
+- Used a password in `--url`/`DATABASE_URL`? Delete its results directory.
+- Change that password too if others can read your home directory or its
+  backups.
+
 ### Changed
 
 - **Breaking for library users:** `sqeel-config`'s `save_connection` returns a
@@ -18,48 +32,53 @@ patch bumps.
 - **Breaking for library users:** `sqeel-core`'s `lsp::write_sqls_config` takes
   the connection's `[tls]` table, `AppState::add_connection_verify_mode` is an
   `Option<TlsVerifyMode>`, `AppState::pending_reconnect` holds a
-  `ConnectTarget`, and `schema_connect_url` is now `schema_connect_target`.
+  `ConnectTarget`, `schema_connect_url` is now `schema_connect_target`, and
+  `state::ConnHandles` has new `conn` and `tls_of` fields.
 - The form's Verify field has a third choice, Default, where a new connection
-  starts: it saves no TLS settings and leaves TLS to the URL. `Left` steps it
-  backwards.
+  starts. Without certificate paths it saves no TLS settings and leaves TLS to
+  the URL; with them it saves Full. `Left` steps the field backwards.
 - `--url` and `DATABASE_URL` take a saved connection's `[tls]` table also when
   the URL is written another way (another scheme name, the default port spelled
   out, other parameters), so a script using `-e` may now be refused.
-- Deleting a connection, renaming it, or changing its URL or TLS settings closes
-  its open connection and stops `sqls`: select it again. This also closes a
-  `--url` or `DATABASE_URL` session that took that connection's TLS settings.
-  Before, the old one stayed in use until sqeel was restarted.
+- Deleting a connection, or saving it with another name, URL, password or TLS
+  settings, closes its open connection, and stops `sqls` if it was the one in
+  use: select it again. This also closes a `--url` or `DATABASE_URL` session
+  that took that connection's TLS settings. Before, the old one stayed in use
+  until sqeel was restarted.
 - Editing a connection shows its password in the masked Password field, not in
   the URL. Emptying the field removes the password it showed. One sqeel could
-  not read (a locked keyring at startup) is not shown: saving keeps it, warns
-  that it still applies and sends it to the URL saved.
+  not read (a locked keyring at startup) is not shown: saving under the same
+  name keeps it and warns that it still applies, and from the next start it is
+  sent to the URL you saved.
 - A message line above the status bar shows connection progress, the delete
   confirmation and where a password was saved, until the next key press. The TUI
   never showed them before.
-- The form refuses a name another connection has, in any case, instead of
-  overwriting it, and a rename that changes only the case of a name, which on
-  macOS and Windows deleted the connection.
 
 ### Fixed
 
 - **Passwords are saved in the OS keyring** (Keychain, Credential Manager, or
-  Secret Service on Linux), which no release since 0.4.17 did. Where the keyring
-  does not take one, it is kept as plain text in the connection file and sqeel
-  says so; it is never dropped, and leaves a URL only after it was read back
-  from the keyring. `:migrate-secrets` works.
+  Secret Service on Linux), which no earlier release did. Where the keyring does
+  not take one, it is kept as plain text in the connection file and sqeel says
+  so; it is never dropped, and leaves a URL only after it was read back from the
+  keyring. `:migrate-secrets` works.
   - If you typed a password in the Password field with an earlier release, it
     was not saved: edit the connection (`e` in the switcher) and type it again.
     The same applies if moving it there from the URL lost it.
   - If a password is in a connection's URL, run `:migrate-secrets` to move it to
     the keyring.
-  - Passwords are no longer trimmed of spaces, and a `%` in one is no longer
-    read as an escape.
-- Deleting or renaming a connection takes its keyring password with it, and says
-  when the keyring cannot be reached. A new or renamed connection without a
-  password drops any left in the keyring under its name.
-- A keyring that does not answer within 30 seconds is given up on instead of
-  hanging sqeel, and one that fails at startup is reported. sqeel says when it
-  is waiting for the keyring, and drops keys typed meanwhile.
+  - sqeel now asks the keyring at startup for each saved connection whose URL
+    names a user and holds no password, so a locked keyring may ask you to
+    unlock it. `-e` asks only for the connection `-c` names, and never with
+    `--url`. `--sandbox` never touches the keyring.
+  - sqeel says when it is waiting for the keyring, gives up on one that does not
+    answer within 30 seconds, and reports one it cannot use. The TUI drops keys
+    typed while a save, a delete or `:migrate-secrets` waits.
+  - Deleting or renaming a connection takes its keyring password with it, and
+    says when the keyring cannot be reached. A new or renamed connection without
+    a password drops any left in the keyring under its name.
+- The form refuses a name another connection has, in any case, instead of
+  overwriting that connection. It also refuses a rename that changes only the
+  case of a name, which on macOS and Windows deleted the connection.
 - Of two connections with one URL, the one you select is the one connected to
   and named, not the first of them.
 - A retry (`r`) reads the connection as it is now, and says so when it is gone.
@@ -75,8 +94,8 @@ patch bumps.
   came out doubled, and one `d` deleted a connection.
 - A connection file that cannot be read is reported and no longer hides the
   others.
-- Connection, session and result files are replaced as a whole, so a failed
-  write no longer leaves them empty or cut short.
+- Connection, session, result, SQL buffer and export files are replaced as a
+  whole, so a failed write no longer leaves them empty or cut short.
 
 ### Security
 
@@ -87,20 +106,28 @@ patch bumps.
   server posing as yours could read the password and the data. The TUI now
   applies the `[tls]` table as `-e` does, and Full checks the certificate chain
   and the host name.
-  - **A connection you saved with Full and no certificate paths has no `[tls]`
-    table, so it is still not verified.** Edit it (`e` in the switcher): Verify
-    shows Default. Choose Full and save.
+  - **Every MySQL and Postgres connection saved from the form without choosing
+    Skip or giving a certificate path is still not verified**, unless its URL
+    asks for it. That includes those where you never touched Verify: Full was
+    the default, and it saved no `[tls]` table. Edit each one (`e` in the
+    switcher): Verify shows Default. Choose Full and save.
   - **A connection that worked may now be refused:** one with a `[tls]` table
-    that does not say `skip`, to a server with a self-signed certificate, one
-    from a private CA (also one the operating system trusts, as its store is not
-    read), one that does not name the URL's host, or no TLS at all. A `skip`
-    table for a server without TLS connected in plain text in the TUI, and is
-    now refused too. The error says so. Set `ca_cert` to the CA that signed the
-    certificate, or, if you accept an unchecked server, `verify_mode = "skip"`.
-    For a server without TLS, remove the `[tls]` table, and any `sslmode` or
-    `ssl-mode` in the URL or `PGSSLMODE` that requires TLS.
+    that does not say `skip`, where the server has a self-signed certificate or
+    one from a private CA that `ca_cert` does not name (also a CA the operating
+    system trusts, as its store is not read), a certificate that does not name
+    the URL's host, or no TLS at all. A `skip` table for a server without TLS
+    connected in plain text in the TUI, and is now refused too. So is a table
+    naming a certificate or key file sqeel has to read and cannot, which the TUI
+    ignored before: `~` is not expanded, so `~/ca.pem` fails; write the full
+    path. The error says so. Set `ca_cert` to the CA that signed the certificate
+    and use a host name the certificate names, or, if you accept an unchecked
+    server, set `verify_mode = "skip"` and take any verify mode out of the URL
+    and `PGSSLMODE`. For a server without TLS, remove the `[tls]` table, and any
+    `sslmode` or `ssl-mode` in the URL or `PGSSLMODE` that requires TLS.
   - `verify_mode = "skip"` no longer weakens a `verify-ca`, `verify-full`,
-    `VERIFY_CA` or `VERIFY_IDENTITY` in the URL, or in `PGSSLMODE`.
+    `VERIFY_CA` or `VERIFY_IDENTITY` in the URL, or in `PGSSLMODE`. With `-e`,
+    such a connection may now be refused, and `skip` does not help: take the
+    verify mode out.
 - **The `sqls` language server got no TLS settings, and connected to MySQL
   unencrypted whatever the URL said** (0.8.0 and earlier), so others on the
   network could read that traffic, and one able to alter it could get the
@@ -119,12 +146,9 @@ patch bumps.
   `PgpassEntry`, a `password` URL parameter, a password the URL spells with raw
   spaces, the "unsupported URL scheme" error, and the error for a broken
   connection file, which quoted the line holding the URL.
-- A password left in the keyring can no longer be sent to the server of a new
-  connection that reuses its name.
 - Each restart of `sqls` left the previous process running, holding its
   connection and password, until sqeel was closed (0.8.0 and earlier). The files
   given to it are also deleted when sqeel quits before `sqls` took them.
-- `--sandbox` never touches the OS keyring.
 
 ## [0.8.0] - 2026-12-23
 
@@ -975,7 +999,8 @@ ratatui TUI + iced GUI from a shared `sqeel-core`.
 - Publish metadata added; `pre-hjkl-extraction` retained as a historical
   reference tag for the pre-split monorepo state.
 
-[Unreleased]: https://github.com/kryptic-sh/sqeel/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/kryptic-sh/sqeel/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/kryptic-sh/sqeel/releases/tag/v0.9.0
 [0.8.0]: https://github.com/kryptic-sh/sqeel/releases/tag/v0.8.0
 [0.7.1]: https://github.com/kryptic-sh/sqeel/releases/tag/v0.7.1
 [0.7.0]: https://github.com/kryptic-sh/sqeel/releases/tag/v0.7.0

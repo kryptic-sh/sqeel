@@ -6,6 +6,8 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-23
+
 ### Changed
 
 - **Breaking:** `save_connection` returns `PasswordStorage`, and fails for a
@@ -38,6 +40,10 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 - `Debug` output of `ConnectionConfig` and `PgpassEntry` masks the password, and
   errors for a broken connection file no longer quote it.
+
+See the
+[workspace changelog](https://github.com/kryptic-sh/sqeel/blob/v0.9.0/CHANGELOG.md)
+for what else changed in this release.
 
 ## [0.8.0] - 2026-12-23
 
@@ -176,7 +182,8 @@ for what else changed in this release.
   `hjkl_config::load_layered_from` and XDG path resolution via
   `hjkl_config::config_dir`. No defaults are ever written to disk.
 
-[Unreleased]: https://github.com/kryptic-sh/sqeel/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/kryptic-sh/sqeel/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/kryptic-sh/sqeel/releases/tag/v0.9.0
 [0.8.0]: https://github.com/kryptic-sh/sqeel/releases/tag/v0.8.0
 [0.4.0]: https://github.com/kryptic-sh/sqeel/releases/tag/v0.7.0
 [0.2.8]: https://github.com/kryptic-sh/sqeel-config/releases/tag/v0.2.8

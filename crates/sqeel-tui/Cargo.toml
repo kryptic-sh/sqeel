@@ -13,8 +13,8 @@ rust-version.workspace = true
 readme = "README.md"
 
 [dependencies]
-sqeel-config = { version = "0.8", path = "../sqeel-config" }
-sqeel-core = { version = "0.8", path = "../sqeel-core" }
+sqeel-config = { version = "0.9", path = "../sqeel-config" }
+sqeel-core = { version = "0.9", path = "../sqeel-core" }
 hjkl-splash = "=0.43.4"
 hjkl-engine = "=0.43.4"
 hjkl-engine-tui = "=0.43.4"

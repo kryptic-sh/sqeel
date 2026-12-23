@@ -14,7 +14,7 @@ bindings powered by [hjkl-engine](https://crates.io/crates/hjkl-engine).
 
 ## Status
 
-`0.8.x` — active development. MySQL, SQLite, PostgreSQL, and DuckDB support;
+`0.9.x` — active development. MySQL, SQLite, PostgreSQL, and DuckDB support;
 full vim modal engine; LSP integration (`sqls`) with completions, hover, and
 goto-definition; tree-sitter SQL syntax highlighting; schema browser; per-tab
 connections; headless `-e` mode for scripts; destructive-statement guard; splash

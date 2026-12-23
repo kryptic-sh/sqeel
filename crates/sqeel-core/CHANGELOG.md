@@ -6,6 +6,8 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-23
+
 ### Changed
 
 - **Breaking:** the re-exported `save_connection`, `load_connections`,
@@ -18,6 +20,7 @@ project adheres to [Semantic Versioning](https://semver.org/).
 - **Breaking:** `AppState::pending_reconnect` is an `Option<ConnectTarget>`, and
   `schema_connect_url` is replaced by `schema_connect_target`.
 - **Breaking:** `state::ConnHandles` has `conn` and `tls_of` fields.
+- Editing or deleting a connection closes the pools dialled with its settings.
 
 ### Added
 
@@ -42,6 +45,8 @@ project adheres to [Semantic Versioning](https://semver.org/).
   and says where it was saved.
 - The form refuses another connection's name, and drops a keyring password left
   under a new name.
+- A refused certificate is a `ConnectErrorKind::Tls`, not `Network`, and says
+  what to do. An unreadable certificate or key file is one too, not `Dns`.
 
 ### Security
 
@@ -52,12 +57,12 @@ project adheres to [Semantic Versioning](https://semver.org/).
   mode in the URL.
 - The `sqls` config carries the connection's TLS mode; MySQL connections to it
   were unencrypted.
-- A refused certificate is a `ConnectErrorKind::Tls`, not `Network`, and says
-  what to do. An unreadable certificate or key file is one too, not `Dns`.
-- Editing or deleting a connection closes the pools dialled with its settings,
-  and a retry never dials a saved connection without its `[tls]` table.
 - A dropped `lsp::LspClient` shuts its server down; before, the process and the
   connection given to it stayed until the program ended.
+
+See the
+[workspace changelog](https://github.com/kryptic-sh/sqeel/blob/v0.9.0/CHANGELOG.md)
+for what else changed in this release.
 
 ## [0.8.0] - 2026-12-23
 
@@ -430,7 +435,8 @@ for what else changed in this release.
 - Standalone `LICENSE`, `.gitignore`, `deny.toml`, `rust-toolchain.toml`, and CI
   workflows at the repo root.
 
-[Unreleased]: https://github.com/kryptic-sh/sqeel/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/kryptic-sh/sqeel/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/kryptic-sh/sqeel/releases/tag/v0.9.0
 [0.8.0]: https://github.com/kryptic-sh/sqeel/releases/tag/v0.8.0
 [0.6.0]: https://github.com/kryptic-sh/sqeel/releases/tag/v0.7.0
 [0.4.13]: https://github.com/kryptic-sh/sqeel-core/releases/tag/v0.4.13
