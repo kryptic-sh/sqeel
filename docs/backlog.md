@@ -1,5 +1,39 @@
 # Backlog
 
+## Write a refactor plan: file sizes, seams and names (asked by the owner, 2026-12-23)
+
+`AGENTS.md` now carries the org-wide rules on file size, seams, splitting and
+naming. Write the plan that brings this repo in line with them, as
+`docs/plan/NN-file-splits.md`, listed in `docs/plan/00-index.md` (neither exists
+yet). No split starts before the plan is reviewed.
+
+Past the limits (over 1,500 production or 3,000 test lines), measured at
+`d41f698` with inline `#[cfg(test)]` modules counted as tests:
+
+| File                             | Production | Tests |
+| -------------------------------- | ---------- | ----- |
+| `crates/sqeel-core/src/state.rs` | 4,329      | 2,047 |
+| `crates/sqeel-tui/src/lib.rs`    | 4,255      | 1,447 |
+| `crates/sqeel-tui/src/render.rs` | 3,728      | 187   |
+| `crates/sqeel-core/src/db.rs`    | 1,631      | 443   |
+
+Between 1,000 and 1,500 production lines, to check for a second responsibility:
+`apps/sqeel/src/bin/sqeel.rs` (1,407), `crates/sqeel-core/src/highlight.rs`
+(1,200).
+
+The plan needs:
+
+- **Seams.** Read each file whole and list its responsibilities; name each new
+  module for what it owns. The line counts say where to look, not where to cut.
+- **Long functions** that need cutting at their steps, whatever their file's
+  size (not measured yet).
+- **Names** that break the naming rules, listed from a read of the config keys,
+  environment variables, CLI flags, constants, tests and modules (not checked
+  yet). Existing names that break the rules are renamed too, each in a commit of
+  its own.
+- **Order:** one slice per file, set against the other open plans and branches
+  that touch the same files.
+
 ## Scope PR CI runs to the jobs a change needs (asked by the owner, 2026-11-28)
 
 A pull request runs every CI job, whatever files it touches. Run only the jobs
@@ -156,6 +190,23 @@ renderer uses for a single result tab.
 - `destructive_guard_covers_run_all_batch` ends by counting the remaining rows
   but never checks that the count is 0. Its `DELETE OK` check is the only sign
   that the DELETE ran.
+
+## Stale docs and a dead file
+
+Not fixed yet; each checked in the tree.
+
+- The `README.md` Build section clones with `--recurse-submodules`, and the
+  repository has no `.gitmodules`.
+- The `README.md` Contributing section links a root `CONTRIBUTING.md` that does
+  not exist.
+- `crates/sqeel-core/src/config.toml` is a shorter, older copy of the config
+  defaults. Its header says it is bundled with `include_str!()`, but nothing in
+  sqeel-core includes it; the file that is read is
+  `crates/sqeel-config/src/config.toml`.
+- The "Resolved paths" comment in `crates/sqeel-config/src/config.toml` gives
+  native macOS and Windows directories, while `config_dir` in sqeel-config
+  resolves `$XDG_CONFIG_HOME/sqeel` (default `~/.config/sqeel`) on every
+  platform.
 
 ## Considered and declined
 
