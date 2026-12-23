@@ -9,6 +9,10 @@ The 2026-08-06 tidy pass did not unify these, as they differ in meaning:
 - the flatten and expand helpers in `schema.rs`;
 - the comment and string scanners in `highlight.rs` and `db.rs`.
 
+Skipping a string inside those scanners is no longer declined: it depends on the
+dialect, so one skipper does it for all that decide what runs
+([plan 01](plan/01-refactor.md)). The scanners themselves stay apart.
+
 ## Rendering outside the state lock
 
 `terminal.draw` in `run_loop` holds the state lock while it renders. Rendering

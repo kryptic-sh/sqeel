@@ -9,11 +9,11 @@ deletes its file and its line.
 - [Decide whether CSV output escapes formula cells](csv-formula-cells.md)
 - [Decide what query history restores and records](history-recall.md)
 - [Settle where the publish secrets live](publish-secrets-home.md)
+- [Give the refactor its go-ahead and answer its questions](refactor-plan-decisions.md)
 
 ## Next
 
 - [Stop `Ctrl+N` and `Ctrl+P` losing the editor's text](ctrl-n-empties-buffer.md)
-- [Write a refactor plan: file sizes, seams and names](file-split-refactor-plan.md)
 
 ## Queries, files and the terminal UI
 
@@ -22,8 +22,9 @@ deletes its file and its line.
 - [Drop keys typed while sqeel waits for the keyring at startup](keys-typed-during-startup-keyring-wait.md)
 - [Small bugs in connecting and running statements](query-bugs.md)
 - [Small bugs in result, session and export files](saved-file-bugs.md)
-- [Small bugs in yanks and diagnostic underlines](tui-small-bugs.md)
+- [Small bugs in yanks, completion and diagnostic underlines](tui-small-bugs.md)
 - [Bound large reads and stop startup and lock panics](unbounded-reads-and-panics.md)
+- [Show the warnings that nothing prints](warnings-are-dropped.md)
 
 ## Tests and review
 

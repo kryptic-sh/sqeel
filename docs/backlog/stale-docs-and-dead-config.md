@@ -23,3 +23,10 @@
 - The "Resolved paths" comment in `crates/sqeel-config/src/config.toml` gives
   native macOS and Windows directories, while `config_dir` resolves
   `$XDG_CONFIG_HOME/sqeel` (default `~/.config/sqeel`) on every platform.
+- `--debug` says it shows a debug panel. It sets `AppState::debug_mode`, which
+  nothing reads.
+- The splash screen offers `:c <conn>` to switch connection (`ex_hints` in
+  `splash.rs`), and `:c` is an unknown command.
+- The help overlay (`draw_help`) and `README.md` do not list `<leader> h`, the
+  history picker, and the overlay's add-connection section says `Tab` switches
+  between the name and URL fields, where the form has more.
