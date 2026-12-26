@@ -2,8 +2,8 @@
 
 2026-12-24
 
-[Plan 01](../plan/01-refactor.md) starts no slice until the owner says so.
-Waiting on the owner:
+The [refactor plan](../plan/refactor.md) starts no slice until the owner says
+so. Waiting on the owner:
 
 - the go-ahead to start;
 - when to take hjkl 0.48.0, and with it `ttyr` as a dependency;
@@ -13,4 +13,4 @@ Waiting on the owner:
 - whether to drop the old `[ui]` theme format.
 
 The options and a recommendation for each are under
-[Decisions for the owner](../plan/01-refactor.md#decisions-for-the-owner).
+[Decisions for the owner](../plan/refactor.md#decisions-for-the-owner).

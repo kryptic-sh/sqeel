@@ -1,4 +1,4 @@
-# 01: refactor
+# Refactor
 
 Status: **planned**, 2026-12-24, asked for by the owner. Nothing is done.
 

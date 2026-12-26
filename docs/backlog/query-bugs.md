@@ -4,8 +4,8 @@
 
 Each was read in the code, not reproduced.
 
-Which dialects read `\'` as an escape is in [plan 01](../plan/01-refactor.md)'s
-slice 3.
+Which dialects read `\'` as an escape is in the
+[refactor plan](../plan/refactor.md)'s slice 3.
 
 - On MySQL, `WHERE name = 'O\'Brien'` is refused with "Syntax error": the pinned
   grammar (`_single_quote_string` in tree-sitter-sequel) does not know `\'`, and
