@@ -119,6 +119,11 @@ Rust code is always idiomatic.
 - Silence a lint only on the smallest item, with
   `#[expect(lint, reason = "…")]`. Use `#[allow]`, with a reason, only where the
   lint fires in some builds and not others (a platform, a feature, tests).
+- Every workspace root sets `debug = "line-tables-only"` in `[profile.dev]`, for
+  less disk and link I/O; backtraces keep our files and lines. The main root
+  also sets `debug = false` in `[profile.dev.package."*"]`. A fuzz or excluded
+  root does not: our crates are dependencies there and would lose their lines.
+  `CARGO_PROFILE_DEV_DEBUG=full` restores our crates' variables for a debugger.
 - A library meant for other projects returns a typed error that implements
   `Error` and keeps its `source`, with the derive the project already uses. A
   binary, and a crate that exists only for its own app, may use `anyhow`.
