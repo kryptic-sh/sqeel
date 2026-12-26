@@ -184,7 +184,9 @@ pub(crate) fn parse_anvil_cmd(rest: &str) -> AnvilCmd<'_> {
 /// connection attempted, plus a summary).
 pub(crate) fn run_migrate_secrets() -> Vec<(String, ToastKind)> {
     use sqeel_core::config::{
-        MigrationResult, load_connection_files, migrate_connection_to_keyring,
+        MigrationResult,
+        load_connection_files,
+        migrate_connection_to_keyring,
     };
 
     // Only the names are needed: a password in the keyring is already moved.

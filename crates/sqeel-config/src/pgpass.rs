@@ -4,7 +4,10 @@
 //! escapes for `:` and `\`, comments and blank lines skipped,
 //! Unix permission check (0600 or stricter).
 
-use std::path::{Path, PathBuf};
+use std::path::{
+    Path,
+    PathBuf,
+};
 
 /// One credential record from a `.pgpass` file.
 ///

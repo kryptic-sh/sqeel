@@ -17,18 +17,47 @@
 mod password;
 pub mod pgpass;
 pub use password::{
-    KEYRING_WAITING, PasswordStorage, delete_keyring_entry, keyring_available, keyring_call,
-    keyring_password, mask_connection_name, mask_url_password, set_keyring_unavailable,
-    set_keyring_wait_hook, split_url_password, url_names_user, url_with_password,
+    KEYRING_WAITING,
+    PasswordStorage,
+    delete_keyring_entry,
+    keyring_available,
+    keyring_call,
+    keyring_password,
+    mask_connection_name,
+    mask_url_password,
+    set_keyring_unavailable,
+    set_keyring_wait_hook,
+    split_url_password,
+    url_names_user,
+    url_with_password,
 };
-pub use pgpass::{PgpassEntry, load_pgpass, load_pgpass_from};
+pub use pgpass::{
+    PgpassEntry,
+    load_pgpass,
+    load_pgpass_from,
+};
 
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::{
+    Path,
+    PathBuf,
+};
+use std::sync::atomic::{
+    AtomicU64,
+    Ordering,
+};
 
-use hjkl_config::{AppConfig, Validate, ValidationError, ensure_non_empty_str, ensure_non_zero};
+use hjkl_config::{
+    AppConfig,
+    Validate,
+    ValidationError,
+    ensure_non_empty_str,
+    ensure_non_zero,
+};
 use password::store_in_keyring;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// Modal keybinding scheme for the SQL panes, parsed from the config's
 /// `keybindings` key ("vim" or "emacs" / "vscode").
@@ -1263,7 +1292,10 @@ name = "local"
 
     #[test]
     fn a_failed_rename_keeps_the_new_content_until_it_is_written() {
-        use std::io::{Error, ErrorKind};
+        use std::io::{
+            Error,
+            ErrorKind,
+        };
         let dir = tempfile::tempdir().unwrap();
         let temporary = dir.path().join("new.tmp");
         let target = dir.path().join("target.toml");

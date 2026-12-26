@@ -1,7 +1,11 @@
 use crate::config::MainConfig;
 use crate::state::QueryResult;
 use hjkl_config::AppConfig;
-use std::path::{Component, Path, PathBuf};
+use std::path::{
+    Component,
+    Path,
+    PathBuf,
+};
 
 /// Process-wide override for the data dir, set by `--sandbox` so
 /// dev-mode runs don't touch the user's real `~/.local/share/sqeel/`.

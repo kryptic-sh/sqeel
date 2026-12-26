@@ -1,25 +1,49 @@
 use crate::completion_ctx::CompletionCtx;
 use crate::config::ConnectionConfig;
 use crate::ddl::DdlEffect;
-use crate::highlight::{Dialect, HighlightSpan};
+use crate::highlight::{
+    Dialect,
+    HighlightSpan,
+};
 use crate::lsp::Diagnostic;
 use crate::persistence;
 use crate::schema::{
-    SchemaNode, SchemaTreeItem, collect_expanded_paths, expand_path, find_cursor_by_path,
-    flatten_all, flatten_tree, path_to_string, restore_expanded_paths, toggle_node,
+    SchemaNode,
+    SchemaTreeItem,
+    collect_expanded_paths,
+    expand_path,
+    find_cursor_by_path,
+    flatten_all,
+    flatten_tree,
+    path_to_string,
+    restore_expanded_paths,
+    toggle_node,
 };
 use lsp_types::DiagnosticSeverity;
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicU16, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Instant, SystemTime};
+use std::sync::atomic::{
+    AtomicU16,
+    Ordering,
+};
+use std::sync::{
+    Arc,
+    Mutex,
+};
+use std::time::{
+    Instant,
+    SystemTime,
+};
 
 mod connection_store;
 mod sqls;
 mod target;
 
 pub use sqls::SqlsStop;
-pub use target::{ConnectTarget, Dial, saved_for};
+pub use target::{
+    ConnectTarget,
+    Dial,
+    saved_for,
+};
 
 impl AppState {
     /// True iff a single query or batch is currently running against
@@ -337,7 +361,10 @@ fn contains_lowercase(haystack: &str, needle_lc: &str) -> bool {
 
 /// Replace the passwords in `url` with `***` for display (status bar,
 /// connection switcher).
-pub use sqeel_config::{mask_connection_name, mask_url_password as mask_db_url_password};
+pub use sqeel_config::{
+    mask_connection_name,
+    mask_url_password as mask_db_url_password,
+};
 
 impl QueryResult {
     pub fn compute_col_widths(&mut self) {
@@ -1453,7 +1480,13 @@ impl AppState {
     /// inside cells get flattened to their underlying text values
     /// rather than leaking markdown delimiters into the grid.
     pub fn parse_hover_table(text: &str) -> Option<QueryResult> {
-        use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+        use pulldown_cmark::{
+            Event,
+            Options,
+            Parser,
+            Tag,
+            TagEnd,
+        };
         let mut opts = Options::empty();
         opts.insert(Options::ENABLE_TABLES);
         let mut parser = Parser::new_ext(text, opts);
@@ -2876,7 +2909,10 @@ impl AppState {
     /// left untouched; databases missing from the new list are removed.
     /// Returns true if anything changed.
     pub fn merge_db_list(&mut self, new_names: &[String]) -> bool {
-        use std::collections::{HashMap, HashSet};
+        use std::collections::{
+            HashMap,
+            HashSet,
+        };
         let new_set: HashSet<&str> = new_names.iter().map(String::as_str).collect();
 
         let before = self.schema_nodes.len();
@@ -5804,7 +5840,10 @@ trailing prose ignored";
 
     #[test]
     fn query_in_flight_true_during_batch_or_loading_tab() {
-        use crate::state::{ResultsPane, ResultsTab};
+        use crate::state::{
+            ResultsPane,
+            ResultsTab,
+        };
         let state = AppState::new();
         let mut s = state.lock().unwrap();
         assert!(!s.query_in_flight());
@@ -5846,7 +5885,10 @@ trailing prose ignored";
 
     #[test]
     fn apply_schema_cache_rebuild_clears_in_flight_and_installs_caches() {
-        use crate::schema::{SchemaItemKind, SchemaTreeItem};
+        use crate::schema::{
+            SchemaItemKind,
+            SchemaTreeItem,
+        };
         let state = AppState::new();
         let mut s = state.lock().unwrap();
         s.schema_rebuild_in_flight = true;
@@ -5864,7 +5906,10 @@ trailing prose ignored";
 
     #[test]
     fn apply_schema_cache_rebuild_bumps_gen_and_prelowers() {
-        use crate::schema::{SchemaItemKind, SchemaTreeItem};
+        use crate::schema::{
+            SchemaItemKind,
+            SchemaTreeItem,
+        };
         let state = AppState::new();
         let mut s = state.lock().unwrap();
         let g0 = s.schema_gen();

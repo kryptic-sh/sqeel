@@ -1,8 +1,15 @@
 //! What a handshake dials: a saved connection by name, or a URL from the
 //! command line.
 
-use super::{AppState, mask_db_url_password};
-use crate::config::{ConnectionConfig, TlsConfig, TlsVerifyMode};
+use super::{
+    AppState,
+    mask_db_url_password,
+};
+use crate::config::{
+    ConnectionConfig,
+    TlsConfig,
+    TlsVerifyMode,
+};
 
 /// A handshake to make, or to make again. The URL and `[tls]` table of a saved
 /// connection are read when it is dialled, so an edit applies and a deleted

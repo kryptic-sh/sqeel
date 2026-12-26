@@ -6,13 +6,29 @@
 //! the Mozilla roots compiled in (`webpki-roots`) and the CA file, never the
 //! operating system's store.
 
-use std::path::{Path, PathBuf};
+use std::path::{
+    Path,
+    PathBuf,
+};
 use std::str::FromStr;
 
-use crate::db::{ConnectError, ConnectErrorKind};
-use sqeel_config::{TlsConfig, TlsVerifyMode, split_url_password};
-use sqlx::mysql::{MySqlConnectOptions, MySqlSslMode};
-use sqlx::postgres::{PgConnectOptions, PgSslMode};
+use crate::db::{
+    ConnectError,
+    ConnectErrorKind,
+};
+use sqeel_config::{
+    TlsConfig,
+    TlsVerifyMode,
+    split_url_password,
+};
+use sqlx::mysql::{
+    MySqlConnectOptions,
+    MySqlSslMode,
+};
+use sqlx::postgres::{
+    PgConnectOptions,
+    PgSslMode,
+};
 
 /// What to do about a refused certificate, put after the driver's own words.
 pub(crate) const REFUSED_CERTIFICATE_HINT: &str = "The certificate must chain to a public root or \
@@ -212,8 +228,14 @@ pub(crate) fn same_database(a: &str, b: &str) -> bool {
 mod tests {
     use super::*;
     use crate::db::DbConnection;
-    use std::io::{Read as _, Write as _};
-    use std::net::{TcpListener, TcpStream};
+    use std::io::{
+        Read as _,
+        Write as _,
+    };
+    use std::net::{
+        TcpListener,
+        TcpStream,
+    };
 
     /// The certificate of the test server: self-signed, not a CA, and its only
     /// name is `localhost`. The server needs no key for it, as the client

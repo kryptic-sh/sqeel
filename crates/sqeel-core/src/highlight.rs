@@ -1,11 +1,22 @@
 use std::ops::Range;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{
+    Arc,
+    Mutex,
+    OnceLock,
+};
 use tree_sitter::Parser;
 
 use hjkl_bonsai::runtime::{
-    AsyncGrammarLoader, Grammar, GrammarLoader, GrammarRegistry, LoadHandle,
+    AsyncGrammarLoader,
+    Grammar,
+    GrammarLoader,
+    GrammarRegistry,
+    LoadHandle,
 };
-use hjkl_bonsai::{HighlightSpan as InnerSpan, ParseError as InnerError};
+use hjkl_bonsai::{
+    HighlightSpan as InnerSpan,
+    ParseError as InnerError,
+};
 
 // ── process-wide async loader ─────────────────────────────────────────────────
 

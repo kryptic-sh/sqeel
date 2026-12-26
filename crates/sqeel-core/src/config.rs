@@ -1,18 +1,46 @@
 use crate::state::Focus;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 // MainConfig, EditorConfig, connection helpers, and the loader entry points now
 // live in sqeel-config. Re-export them here so existing call sites
 // (`sqeel_core::config::MainConfig`, `sqeel_core::config::ConnectionConfig`, etc.)
 // continue to work without any changes.
 pub use sqeel_config::{
-    ConnectionConfig, DEFAULTS_TOML, EditorConfig, KEYRING_WAITING, KeybindingMode, MainConfig,
-    MigrationResult, PasswordStorage, PgpassEntry, TlsConfig, TlsVerifyMode, config_dir,
-    connection_names, delete_connection, delete_keyring_entry, keyring_available, keyring_call,
-    keyring_password, load_connection_files, load_connections, load_connections_for,
-    load_main_config, load_pgpass, migrate_connection_to_keyring, rename_connection,
-    save_connection, set_config_dir_override, set_keyring_unavailable, set_keyring_wait_hook,
-    split_url_password, url_names_user, url_with_password,
+    ConnectionConfig,
+    DEFAULTS_TOML,
+    EditorConfig,
+    KEYRING_WAITING,
+    KeybindingMode,
+    MainConfig,
+    MigrationResult,
+    PasswordStorage,
+    PgpassEntry,
+    TlsConfig,
+    TlsVerifyMode,
+    config_dir,
+    connection_names,
+    delete_connection,
+    delete_keyring_entry,
+    keyring_available,
+    keyring_call,
+    keyring_password,
+    load_connection_files,
+    load_connections,
+    load_connections_for,
+    load_main_config,
+    load_pgpass,
+    migrate_connection_to_keyring,
+    rename_connection,
+    save_connection,
+    set_config_dir_override,
+    set_keyring_unavailable,
+    set_keyring_wait_hook,
+    split_url_password,
+    url_names_user,
+    url_with_password,
 };
 
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]

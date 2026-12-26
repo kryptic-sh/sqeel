@@ -37,7 +37,10 @@
 //! reading the appropriate vim highlight group channel from the parsed theme.
 //! Migration of call sites to `hl("Normal").bg` is intentionally deferred.
 
-use ratatui::style::{Color, Modifier};
+use ratatui::style::{
+    Color,
+    Modifier,
+};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::RwLock;

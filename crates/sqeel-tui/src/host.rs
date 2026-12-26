@@ -7,7 +7,10 @@
 //! ([`SqeelHost::take_clipboard_writes`]) to copy + toast.
 
 use hjkl_engine::types::Viewport;
-use hjkl_engine::{CursorShape, Host};
+use hjkl_engine::{
+    CursorShape,
+    Host,
+};
 use std::time::Instant;
 
 /// Host adapter wired into `Editor<Buffer, SqeelHost>`.

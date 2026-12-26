@@ -2,7 +2,10 @@
 
 use std::sync::Arc;
 
-use sqeel_core::config::{keyring_call, set_keyring_unavailable};
+use sqeel_core::config::{
+    keyring_call,
+    set_keyring_unavailable,
+};
 
 /// Register this OS's keyring as the default store. Where it cannot be opened
 /// (a Linux session without a Secret Service, say) none is registered, and

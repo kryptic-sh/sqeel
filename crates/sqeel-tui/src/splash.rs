@@ -1,11 +1,22 @@
 //! Sqeel startup splash screen — mirrors `apps/hjkl/src/start_screen.rs`.
 
-use hjkl_splash::{CellKind, Layout, Splash, default_trail_color};
+use hjkl_splash::{
+    CellKind,
+    Layout,
+    Splash,
+    default_trail_color,
+};
 use ratatui::{
     Frame,
     layout::Rect,
-    style::{Color, Style},
-    text::{Line, Span},
+    style::{
+        Color,
+        Style,
+    },
+    text::{
+        Line,
+        Span,
+    },
     widgets::Paragraph,
 };
 

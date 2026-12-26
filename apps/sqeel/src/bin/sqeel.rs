@@ -7,17 +7,35 @@ use clap::Parser;
 use sqeel_core::{
     AppState,
     config::{
-        KEYRING_WAITING, load_connection_files, load_connections_for, load_main_config,
-        load_session_data, save_session, set_keyring_wait_hook,
+        KEYRING_WAITING,
+        load_connection_files,
+        load_connections_for,
+        load_main_config,
+        load_session_data,
+        save_session,
+        set_keyring_wait_hook,
     },
-    db::{ConnectErrorKind, DbConnection},
+    db::{
+        ConnectErrorKind,
+        DbConnection,
+    },
     ddl::parse_ddl,
-    persistence::{load_result_for, sanitize_conn_slug},
+    persistence::{
+        load_result_for,
+        sanitize_conn_slug,
+    },
     schema::SchemaNode,
     state::cell_display,
     state::{
-        ConnectTarget, Dial, QueryRequest, ResultsPane, ResultsTab, SchemaLoadRequest,
-        mask_connection_name, mask_db_url_password, saved_for,
+        ConnectTarget,
+        Dial,
+        QueryRequest,
+        ResultsPane,
+        ResultsTab,
+        SchemaLoadRequest,
+        mask_connection_name,
+        mask_db_url_password,
+        saved_for,
     },
 };
 
@@ -123,7 +141,10 @@ fn bootstrap_sandbox(empty: bool) -> anyhow::Result<PathBuf> {
 /// whitespace). Default is "no" — Enter or any other key keeps
 /// the dir intact so a misclick can't nuke the user's work.
 fn prompt_yes_no(question: &str) -> bool {
-    use std::io::{BufRead, Write};
+    use std::io::{
+        BufRead,
+        Write,
+    };
     eprint!("{question} [y/N]: ");
     let _ = std::io::stderr().flush();
     let mut line = String::new();
@@ -1474,8 +1495,14 @@ async fn schema_loader_task(
 mod cli_tests {
     use super::*;
     use clap::CommandFactory;
-    use sqeel_core::config::{ConnectionConfig, TlsConfig};
-    use sqeel_core::state::{SqlsStop, TabEntry};
+    use sqeel_core::config::{
+        ConnectionConfig,
+        TlsConfig,
+    };
+    use sqeel_core::state::{
+        SqlsStop,
+        TabEntry,
+    };
 
     /// Run one handshake of the TUI on `rt`.
     fn dial(
@@ -1490,8 +1517,14 @@ mod cli_tests {
     /// without its table.
     #[test]
     fn the_tui_dials_a_connection_only_under_its_tls_table() {
-        use std::io::{Read as _, Write as _};
-        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::io::{
+            Read as _,
+            Write as _,
+        };
+        use std::sync::atomic::{
+            AtomicUsize,
+            Ordering,
+        };
 
         // A PostgreSQL server without TLS: it answers the TLS request with `N`.
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

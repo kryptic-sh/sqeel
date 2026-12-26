@@ -4,14 +4,26 @@
 use std::path::PathBuf;
 use std::sync::{
     Arc,
-    atomic::{AtomicI64, Ordering},
+    atomic::{
+        AtomicI64,
+        Ordering,
+    },
 };
 
 use anyhow::Context;
-use hjkl_lsp::{BufferId, LspConfig, LspEvent as HjklLspEvent, LspManager, ServerConfig};
+use hjkl_lsp::{
+    BufferId,
+    LspConfig,
+    LspEvent as HjklLspEvent,
+    LspManager,
+    ServerConfig,
+};
 use lsp_types::*;
 use serde_json::Value;
-use sqeel_config::{TlsConfig, split_url_password};
+use sqeel_config::{
+    TlsConfig,
+    split_url_password,
+};
 use sqlx::mysql::MySqlSslMode;
 use sqlx::postgres::PgSslMode;
 use tokio::sync::mpsc;
@@ -167,7 +179,11 @@ fn mysql_dsn_tls(
 /// driver of `sqls` reads, the `[tls]` table included. That driver would send
 /// sqlx's other spellings to the server as settings, and not act on them.
 fn postgres_dsn(url: &str, tls: Option<&TlsConfig>) -> anyhow::Result<String> {
-    use crate::tls::{CERT_PARAMS as CERT, KEY_PARAMS as KEY, PG_CA_PARAMS as CA};
+    use crate::tls::{
+        CERT_PARAMS as CERT,
+        KEY_PARAMS as KEY,
+        PG_CA_PARAMS as CA,
+    };
 
     let (mode, verifies) = match crate::tls::pg_options(url, tls)?.get_ssl_mode() {
         PgSslMode::Disable => ("disable", false),
@@ -664,7 +680,10 @@ mod tests {
 
     #[test]
     fn a_mysql_dsn_asks_the_go_driver_for_the_tls_of_the_connection() {
-        use sqeel_config::TlsVerifyMode::{Full, Skip};
+        use sqeel_config::TlsVerifyMode::{
+            Full,
+            Skip,
+        };
         let option = |url: &str, tls: Option<&TlsConfig>| {
             let (_, dsn) = super::sqls_driver_and_dsn(url, tls).unwrap();
             dsn.split_once("?tls=").unwrap().1.to_string()

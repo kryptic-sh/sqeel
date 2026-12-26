@@ -20,27 +20,58 @@ pub use hjkl_engine as editor;
 pub use host::SqeelHost;
 
 pub use hjkl_clipboard::Clipboard;
-use hjkl_clipboard::{MimeType, Selection};
+use hjkl_clipboard::{
+    MimeType,
+    Selection,
+};
 use std::io;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime};
+use std::sync::{
+    Arc,
+    Mutex,
+};
+use std::time::{
+    Duration,
+    Instant,
+    SystemTime,
+};
 
 use hjkl_editor_tui::spinner::frame as spinner_frame;
-use hjkl_engine_tui::{crossterm_to_input, style_from_ratatui};
+use hjkl_engine_tui::{
+    crossterm_to_input,
+    style_from_ratatui,
+};
 
 use completion_thread::CompletionThread;
 use crossterm::{
     cursor::SetCursorStyle,
     event::{
-        self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-        Event, KeyCode, KeyModifiers, KeyboardEnhancementFlags, MouseButton, MouseEventKind,
-        PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+        self,
+        DisableBracketedPaste,
+        DisableMouseCapture,
+        EnableBracketedPaste,
+        EnableMouseCapture,
+        Event,
+        KeyCode,
+        KeyModifiers,
+        KeyboardEnhancementFlags,
+        MouseButton,
+        MouseEventKind,
+        PopKeyboardEnhancementFlags,
+        PushKeyboardEnhancementFlags,
     },
     execute,
-    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
+    terminal::{
+        EnterAlternateScreen,
+        LeaveAlternateScreen,
+        disable_raw_mode,
+        enable_raw_mode,
+    },
 };
 use hjkl_engine::types::Style as EngineStyle;
-use hjkl_engine::{Editor, Host};
+use hjkl_engine::{
+    Editor,
+    Host,
+};
 use hjkl_form::TextFieldEditor;
 use hjkl_vim::VimEditorExt;
 
@@ -155,24 +186,69 @@ pub struct HighlightResult {
 use ratatui::{
     Terminal,
     backend::CrosstermBackend,
-    layout::{Constraint, Direction, Layout, Rect},
-    style::{Color, Modifier, Style},
-    text::{Line, Span},
-    widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph},
+    layout::{
+        Constraint,
+        Direction,
+        Layout,
+        Rect,
+    },
+    style::{
+        Color,
+        Modifier,
+        Style,
+    },
+    text::{
+        Line,
+        Span,
+    },
+    widgets::{
+        Block,
+        Borders,
+        Clear,
+        List,
+        ListItem,
+        ListState,
+        Paragraph,
+    },
 };
 use sqeel_config::TlsVerifyMode;
 use sqeel_core::{
     AppState,
-    completion_ctx::{self, CompletionCtx},
-    config::{KEYRING_WAITING, keyring_available, load_main_config},
+    completion_ctx::{
+        self,
+        CompletionCtx,
+    },
+    config::{
+        KEYRING_WAITING,
+        keyring_available,
+        load_main_config,
+    },
     highlight::{
-        Dialect, Highlighter, first_syntax_error, is_show_create, statement_at_byte,
+        Dialect,
+        Highlighter,
+        first_syntax_error,
+        is_show_create,
+        statement_at_byte,
         strip_sql_comments,
     },
-    lsp::{LspClient, LspEvent},
-    schema::{self, SchemaItemKind, SchemaTreeItem, SubGroup},
+    lsp::{
+        LspClient,
+        LspEvent,
+    },
+    schema::{
+        self,
+        SchemaItemKind,
+        SchemaTreeItem,
+        SubGroup,
+    },
     state::{
-        AddConnectionField, Focus, KeybindingMode, ResultsCursor, ResultsPane, SqlsStop, TabEntry,
+        AddConnectionField,
+        Focus,
+        KeybindingMode,
+        ResultsCursor,
+        ResultsPane,
+        SqlsStop,
+        TabEntry,
         VimMode,
     },
 };
@@ -395,7 +471,10 @@ fn delete_connection_or_report(state: &Mutex<AppState>) {
 /// field would swallow it — fine for ex-command paste of multi-line
 /// strings on single-line palettes).
 fn text_field_paste(field: &mut TextFieldEditor, text: &str) {
-    use hjkl_engine::{Input, Key};
+    use hjkl_engine::{
+        Input,
+        Key,
+    };
     for c in text.chars() {
         if c == '\r' {
             continue;
@@ -1794,7 +1873,10 @@ async fn run_loop(
                             if mouse_drag_pane == Some(Focus::Hover)
                                 && let Some(anchor) = mouse_drag_anchor
                             {
-                                use sqeel_core::state::{ResultsSelection, ResultsSelectionMode};
+                                use sqeel_core::state::{
+                                    ResultsSelection,
+                                    ResultsSelectionMode,
+                                };
                                 let mut s = state.lock().unwrap();
                                 if !mouse_did_drag {
                                     s.hover_selection = Some(ResultsSelection {
@@ -2007,7 +2089,9 @@ async fn run_loop(
                             // cell. Subsequent frames extend it by
                             // moving the results cursor.
                             use sqeel_core::state::{
-                                ResultsCursor, ResultsSelection, ResultsSelectionMode,
+                                ResultsCursor,
+                                ResultsSelection,
+                                ResultsSelectionMode,
                             };
                             let mut s = state.lock().unwrap();
                             if !mouse_did_drag {
@@ -2424,7 +2508,10 @@ async fn run_loop(
 
                 // ── Command input mode ───────────────────────────────────────────
                 if let Some(ref mut cmd) = command_input {
-                    use hjkl_engine::{Input as EngineInput, Key as EngineKey};
+                    use hjkl_engine::{
+                        Input as EngineInput,
+                        Key as EngineKey,
+                    };
                     let input: EngineInput = crossterm_to_input(key);
                     if input.key == EngineKey::Esc {
                         // Esc-once / Esc-twice grammar (mirrors apps/hjkl):
@@ -2975,7 +3062,10 @@ async fn run_loop(
 
                 // ── File picker (leader+space) ───────────────────────────────────
                 if let Some(ref mut picker) = file_picker {
-                    use hjkl_picker::{PickerAction, PickerEvent};
+                    use hjkl_picker::{
+                        PickerAction,
+                        PickerEvent,
+                    };
                     match hjkl_picker_tui::handle_key(picker, key) {
                         PickerEvent::Cancel => {
                             file_picker = None;
@@ -3051,7 +3141,10 @@ async fn run_loop(
 
                 // ── Results-pane `/` search prompt ───────────────────────────────
                 if let Some(ref mut prompt) = results_search_prompt {
-                    use hjkl_engine::{Input as EngineInput, Key as EngineKey};
+                    use hjkl_engine::{
+                        Input as EngineInput,
+                        Key as EngineKey,
+                    };
                     let input: EngineInput = crossterm_to_input(key);
                     if input.key == EngineKey::Esc {
                         let text = prompt.text();
@@ -3558,7 +3651,10 @@ async fn run_loop(
                     | (KeyModifiers::NONE, KeyCode::Char('V'))
                         if focus == Focus::Hover =>
                     {
-                        use sqeel_core::state::{ResultsSelection, ResultsSelectionMode};
+                        use sqeel_core::state::{
+                            ResultsSelection,
+                            ResultsSelectionMode,
+                        };
                         let mut s = state.lock().unwrap();
                         let already = matches!(
                             s.hover_selection,
@@ -3580,7 +3676,10 @@ async fn run_loop(
                     | (KeyModifiers::NONE, KeyCode::Char('v'))
                         if focus == Focus::Hover =>
                     {
-                        use sqeel_core::state::{ResultsSelection, ResultsSelectionMode};
+                        use sqeel_core::state::{
+                            ResultsSelection,
+                            ResultsSelectionMode,
+                        };
                         let mut s = state.lock().unwrap();
                         let already = matches!(
                             s.hover_selection,
@@ -4334,15 +4433,24 @@ fn lsp_col_for(lines: &[String], row: usize, col: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::format_hover_lines;
-    use hjkl_engine::{Input, Key};
+    use hjkl_engine::{
+        Input,
+        Key,
+    };
     use hjkl_form::TextFieldEditor;
     use ratatui::style::Modifier;
     use sqeel_core::{
         AppState,
-        state::{Focus, QueryResult},
+        state::{
+            Focus,
+            QueryResult,
+        },
     };
 
-    use hjkl_engine::{Editor, Host as _};
+    use hjkl_engine::{
+        Editor,
+        Host as _,
+    };
     use ratatui::layout::Rect;
 
     // ── editor_cell_to_doc (wrap-aware mouse translation) ────────────────────
@@ -4794,7 +4902,11 @@ mod tests {
 
     #[test]
     fn diagnostic_underline_marks_range_with_severity_color() {
-        use hjkl_engine::types::{Attrs, Color as EColor, Style as EngineStyle};
+        use hjkl_engine::types::{
+            Attrs,
+            Color as EColor,
+            Style as EngineStyle,
+        };
         use sqeel_core::lsp::Diagnostic;
         let _ = super::theme::load();
 
@@ -4853,7 +4965,10 @@ mod tests {
 
     #[test]
     fn diagnostic_underline_paints_gap_when_no_existing_spans() {
-        use hjkl_engine::types::{Attrs, Style as EngineStyle};
+        use hjkl_engine::types::{
+            Attrs,
+            Style as EngineStyle,
+        };
         use sqeel_core::lsp::Diagnostic;
         let _ = super::theme::load();
 
@@ -4961,7 +5076,10 @@ mod tests {
     fn apply_window_spans_with_alter_tail_repro() {
         use super::HighlightResult;
         use super::theme;
-        use sqeel_core::highlight::{Dialect, Highlighter};
+        use sqeel_core::highlight::{
+            Dialect,
+            Highlighter,
+        };
 
         let header = "select * from ppc_third.searches_182 order by id desc;\n\
                    select * from ppc_third.searches_181 order by id desc;\n\
@@ -5033,7 +5151,10 @@ mod tests {
     fn apply_window_spans_keeps_both_desc_keyword_spans() {
         use super::HighlightResult;
         use super::theme;
-        use sqeel_core::highlight::{Dialect, Highlighter};
+        use sqeel_core::highlight::{
+            Dialect,
+            Highlighter,
+        };
 
         let src = "select * from ppc_third.searches_182 order by id desc;\n\
                    select * from ppc_third.searches_181 order by id desc;\n\
@@ -5325,7 +5446,10 @@ mod tests {
 
     // ── parse_anvil_cmd tests ────────────────────────────────────────────────
 
-    use super::{AnvilCmd, parse_anvil_cmd};
+    use super::{
+        AnvilCmd,
+        parse_anvil_cmd,
+    };
 
     #[test]
     fn anvil_cmd_bare_is_usage() {
@@ -5659,7 +5783,10 @@ mod tests {
 
     // ── format_relative_time ─────────────────────────────────────────────────
     use super::format_relative_time;
-    use std::time::{Duration, SystemTime};
+    use std::time::{
+        Duration,
+        SystemTime,
+    };
 
     fn ago(secs: u64) -> SystemTime {
         SystemTime::now() - Duration::from_secs(secs)

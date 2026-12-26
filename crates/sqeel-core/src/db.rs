@@ -3,14 +3,22 @@ use crate::schema::SchemaNode;
 use crate::state::QueryResult;
 use sqeel_config::TlsConfig;
 use sqlx::{
-    Column, Row, TypeInfo,
+    Column,
+    Row,
+    TypeInfo,
     mysql::MySqlPool,
     postgres::PgPool,
-    sqlite::{SqliteConnectOptions, SqlitePool},
+    sqlite::{
+        SqliteConnectOptions,
+        SqlitePool,
+    },
 };
 use std::str::FromStr;
 #[cfg(feature = "duckdb")]
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc,
+    Mutex,
+};
 
 /// Column names + typed row cells, as produced by a row-returning query.
 /// `None` cells are SQL NULL.
@@ -1991,7 +1999,10 @@ mod duckdb_tests {
 
     #[tokio::test]
     async fn connect_duckdb_ignores_tls() {
-        use sqeel_config::{TlsConfig, TlsVerifyMode};
+        use sqeel_config::{
+            TlsConfig,
+            TlsVerifyMode,
+        };
         let tls = TlsConfig {
             ca_cert: Some(std::path::PathBuf::from("/nonexistent/ca.pem")),
             client_cert: None,
@@ -2009,7 +2020,10 @@ mod duckdb_tests {
 #[cfg(test)]
 mod tls_tests {
     use super::*;
-    use sqeel_config::{TlsConfig, TlsVerifyMode};
+    use sqeel_config::{
+        TlsConfig,
+        TlsVerifyMode,
+    };
 
     #[tokio::test]
     async fn connect_mysql_with_tls_skip() {

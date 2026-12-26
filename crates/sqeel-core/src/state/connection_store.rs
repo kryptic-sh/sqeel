@@ -7,9 +7,17 @@
 use std::sync::Mutex;
 
 use super::{
-    AppState, ConnectTarget, SqlsStop, url_has_plaintext_password, validate_connection_url,
+    AppState,
+    ConnectTarget,
+    SqlsStop,
+    url_has_plaintext_password,
+    validate_connection_url,
 };
-use crate::config::{ConnectionConfig, PasswordStorage, TlsConfig};
+use crate::config::{
+    ConnectionConfig,
+    PasswordStorage,
+    TlsConfig,
+};
 
 /// What the add/edit form asks to have written.
 struct ConnectionSave {

@@ -2592,7 +2592,14 @@ pub(crate) fn draw_hover_popup(f: &mut ratatui::Frame<'_>, area: Rect, scroll: u
 /// flattens to plain spans so the popup stays readable for arbitrary
 /// server output.
 pub(crate) fn format_hover_lines(text: &str) -> Vec<Line<'static>> {
-    use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+    use pulldown_cmark::{
+        Event,
+        HeadingLevel,
+        Options,
+        Parser,
+        Tag,
+        TagEnd,
+    };
     let u = ui();
     let header1 = Style::default()
         .fg(u.dialog_border)

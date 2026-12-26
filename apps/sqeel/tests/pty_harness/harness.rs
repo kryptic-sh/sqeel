@@ -13,10 +13,26 @@
 //! Startup has no fixed wait: [`TerminalSession::spawn_sandbox`] polls until
 //! sqeel's first frame is fully on screen and its database is connected.
 
-use portable_pty::{Child, CommandBuilder, MasterPty, NativePtySystem, PtySize, PtySystem as _};
-use std::io::{Read as _, Write};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use portable_pty::{
+    Child,
+    CommandBuilder,
+    MasterPty,
+    NativePtySystem,
+    PtySize,
+    PtySystem as _,
+};
+use std::io::{
+    Read as _,
+    Write,
+};
+use std::sync::{
+    Arc,
+    Mutex,
+};
+use std::time::{
+    Duration,
+    Instant,
+};
 
 /// Upper bound on every wait in the harness, startup included. A wait returns
 /// as soon as its condition holds, so only a failing test ever reaches this;
