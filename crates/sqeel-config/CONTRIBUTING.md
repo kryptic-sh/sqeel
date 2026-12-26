@@ -26,7 +26,7 @@ bumps land freely when new features are useful. Any bump must be logged in
   `feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `perf`, `ci`, `build`.
   Scope optional.
 - Run before pushing:
-  - `cargo fmt --all --check`
+  - `cargo fmtv --check`
   - `cargo clippy --all-targets --all-features -- -D warnings`
   - `cargo test --all-features`
 - New public API needs rustdoc and (where applicable) a `///` example.
