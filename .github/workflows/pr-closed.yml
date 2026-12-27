@@ -8,7 +8,7 @@ permissions: {}
 
 jobs:
   cancel:
-    uses: kryptic-sh/actions/.github/workflows/cancel-closed-pr.yml@6470e9e07cc476a83014ab07e2bdaf4140f7da29 # v0.10.0
+    uses: kryptic-sh/actions/.github/workflows/cancel-closed-pr.yml@f47631c2e0f019f28d65c517100402fb1df71e82 # v0.11.1
     with:
       # Repeats the concurrency group of ci.yml for a pull request; no check
       # catches a drift. Never use github.ref (the base branch after a merge) or
