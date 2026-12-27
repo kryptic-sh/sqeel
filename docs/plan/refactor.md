@@ -236,7 +236,7 @@ may land before any of them.
 17. **`theme.rs`.** `theme/parse.rs`; the bundled themes stay with `theme`.
 18. **`schema.rs`.** `schema/rows.rs`.
 
-**The hjkl 0.48.0 upgrade lands here**, as its
+**The hjkl 0.49.0 upgrade lands here**, as its
 [own change](../backlog/hjkl-and-vt100-majors.md) and not a slice.
 
 **Cuts.** One function per commit. Each is proven by putting the pieces back and
@@ -312,7 +312,7 @@ proves the Windows and macOS legs and the release packaging.
 ## Order against other plans and branches
 
 - There is no other plan and no parked branch.
-- **[hjkl 0.48.0](../backlog/hjkl-and-vt100-majors.md)** goes after slice 18 and
+- **[hjkl 0.49.0](../backlog/hjkl-and-vt100-majors.md)** goes after slice 18 and
   before slice 19. It replaces crossterm with ttyr, so it rewrites every key and
   mouse arm: after the moves it lands in small files, and before the cuts their
   signatures are written once. The nine open hjkl pull requests (#141 to #149)
@@ -342,7 +342,7 @@ proves the Windows and macOS legs and the release packaging.
 ## Decisions for the owner
 
 1. **Start the refactor?** Slices 1 to 4 are worth doing alone if not.
-2. **When to take hjkl 0.48.0?** (a) After the moves, before the cuts. (b)
+2. **When to take hjkl 0.49.0?** (a) After the moves, before the cuts. (b)
    Before slice 5: one upgrade diff in today's large files. (c) After slice 41:
    the cuts are rewritten by it, and the terminal guard (slice 38) goes before
    slice 19 instead of waiting. Recommended: (a). Either way `sqeel-tui` must

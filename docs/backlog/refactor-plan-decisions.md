@@ -6,7 +6,7 @@ The [refactor plan](../plan/refactor.md) starts no slice until the owner says
 so. Waiting on the owner:
 
 - the go-ahead to start;
-- when to take hjkl 0.48.0, and with it `ttyr` as a dependency;
+- when to take hjkl 0.49.0, and with it `ttyr` as a dependency;
 - whether typed errors use `thiserror`;
 - whether to remove the `--debug` flag, which does nothing;
 - what `keybindings` does with a value other than `"vim"`;

@@ -36,7 +36,7 @@ deletes its file and its line.
 ## Dependencies
 
 - [Remove chrono once arrow and sqlx allow it](chrono-out-of-the-tree.md)
-- [Take hjkl 0.48.0 and vt100 0.18.1](hjkl-and-vt100-majors.md)
+- [Take hjkl 0.49.0 and vt100 0.18.1](hjkl-and-vt100-majors.md)
 
 ## CI and release
 
