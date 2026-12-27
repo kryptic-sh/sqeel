@@ -8,6 +8,14 @@ patch bumps.
 
 ## [Unreleased]
 
+### Security
+
+- `zbus` is updated to 6.9.0: on Linux, another local program could cut sqeel
+  off from the keyring until it was restarted, with a D-Bus message holding a
+  header field that zbus didn't know. A password saved meanwhile went into the
+  connection file as plain text, which sqeel says when it happens
+  (RUSTSEC-2026-0724).
+
 ## [0.9.0] - 2026-12-23
 
 **After upgrading** (details under Fixed, Changed and Security below):
