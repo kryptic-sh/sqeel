@@ -8,12 +8,15 @@ patch bumps.
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-28
+
 ### Security
 
 - `zbus` is updated to 6.9.0: on Linux, another local program could cut sqeel
   off from the keyring until it was restarted, with a D-Bus message holding a
   header field that zbus didn't know. A password saved meanwhile went into the
-  connection file as plain text, which sqeel says when it happens
+  connection file as plain text, which sqeel says when it happens. It stays
+  there after upgrading: run `:migrate-secrets` to move it to the keyring
   (RUSTSEC-2026-0724).
 
 ## [0.9.0] - 2026-12-23
@@ -1007,7 +1010,8 @@ ratatui TUI + iced GUI from a shared `sqeel-core`.
 - Publish metadata added; `pre-hjkl-extraction` retained as a historical
   reference tag for the pre-split monorepo state.
 
-[Unreleased]: https://github.com/kryptic-sh/sqeel/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/kryptic-sh/sqeel/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/kryptic-sh/sqeel/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/kryptic-sh/sqeel/releases/tag/v0.9.0
 [0.8.0]: https://github.com/kryptic-sh/sqeel/releases/tag/v0.8.0
 [0.7.1]: https://github.com/kryptic-sh/sqeel/releases/tag/v0.7.1
