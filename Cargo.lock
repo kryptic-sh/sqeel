@@ -1757,9 +1757,9 @@ dependencies = [
 
 [[package]]
 name = "hjkl-splash"
-version = "0.43.4"
+version = "0.48.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4fe77d8bf57b4d8972b7addf22daf9c4d64b384bd4d2f81230a72f7daf167539"
+checksum = "68ba345e245b38a64584ed2396919cd1666cddd0df717458c9bba363914a2e5e"
 
 [[package]]
 name = "hjkl-theme"
