@@ -16,7 +16,7 @@ readme = "README.md"
 sqeel-config = { version = "0.9", path = "../sqeel-config" }
 hjkl-engine = "=0.43.4"
 hjkl-bonsai = "=0.43.4"
-hjkl-config = "=0.43.4"
+hjkl-config = "=0.48.0"
 hjkl-lsp = "=0.43.4"
 anyhow = "1"
 tracing = "0.1"
